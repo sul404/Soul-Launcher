@@ -51,6 +51,10 @@ public final class Home extends Activity {
     final ArrayList<Tile> items=new ArrayList<>();
     final LinkedHashMap<String,Entry> apps=new LinkedHashMap<>();
     final HashMap<Tile,View> views=new HashMap<>();
+    final Set<String> changedPackages=new HashSet<>();
+    int failures;
+    TextView startup;
+    Runnable refreshResults;
     FrameLayout root;
     Board board;
     LinearLayout dots;
@@ -70,13 +74,26 @@ public final class Home extends Activity {
     static final class Entry {
         final String id,name,pkg;
         final LauncherActivityInfo info;
+        final ComponentName component;
+        final UserHandle user;
         final String search;
         long usage;
         int priority;
         Entry(LauncherActivityInfo a,long serial){
-            info=a; name=a.getLabel().toString(); pkg=a.getComponentName().getPackageName();
-            search=normalize(name)+" "+pkg.toLowerCase(Locale.ROOT);
-            id=serial+"|"+a.getComponentName().flattenToString();
+            this(a,serial,a.getComponentName(),a.getUser(),labelOf(a));
+        }
+        static String labelOf(LauncherActivityInfo a){
+            try{
+                CharSequence label=a.getLabel();
+                if(label!=null&&label.length()>0)return label.toString();
+            }catch(RuntimeException unavailable){/* A broken label must not drop the activity. */}
+            return a.getComponentName().getPackageName();
+        }
+        Entry(LauncherActivityInfo info,long serial,ComponentName component,UserHandle user,String label){
+            this.info=info;this.component=component;this.user=user;
+            pkg=component.getPackageName();
+            name=label;search=normalize(name)+" "+pkg.toLowerCase(Locale.ROOT);
+            id=serial+"|"+component.flattenToString();
         }
     }
 
@@ -161,10 +178,18 @@ public final class Home extends Activity {
         board.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r<=l||b<=t||((r-l)==or-ol&&(b-t)==ob-ot&&cw>0))return;
             dimensions();
-            if(loaded) render(false);
+            render(false);
         });
         setContentView(root);
-        restore();sortRequested=prefs.getBoolean("sortWhenReady",false);
+        restore();restoreLocalApps();
+        sortRequested=prefs.getBoolean("sortWhenReady",false);
+        if(items.isEmpty()){
+            startup=label(tr("جارٍ تحميل التطبيقات…","Loading apps…"),16,Color.WHITE);
+            startup.setGravity(Gravity.CENTER);
+            startup.setPadding(d(20),d(12),d(20),d(12));
+            startup.setBackground(box(0xc0212225,20));
+            root.addView(startup,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+        }
         IntentFilter changes=new IntentFilter();
         changes.addAction(Intent.ACTION_PACKAGE_ADDED); changes.addAction(Intent.ACTION_PACKAGE_REMOVED);
         changes.addAction(Intent.ACTION_PACKAGE_CHANGED); changes.addDataScheme("package");
@@ -228,11 +253,13 @@ public final class Home extends Activity {
         out.putBoolean("firstSetup",firstSetup);super.onSaveInstanceState(out);
     }
     final LauncherApps.Callback changesCallback=new LauncherApps.Callback(){
-        @Override public void onPackageRemoved(String pkg,UserHandle user){changed();}
-        @Override public void onPackageAdded(String pkg,UserHandle user){changed();}
-        @Override public void onPackageChanged(String pkg,UserHandle user){changed();}
-        @Override public void onPackagesAvailable(String[] packages,UserHandle user,boolean replacing){changed();}
-        @Override public void onPackagesUnavailable(String[] packages,UserHandle user,boolean replacing){changed();}
+        @Override public void onPackageRemoved(String pkg,UserHandle user){changed(pkg);}
+        @Override public void onPackageAdded(String pkg,UserHandle user){changed(pkg);}
+        @Override public void onPackageChanged(String pkg,UserHandle user){changed(pkg);}
+        @Override public void onPackagesAvailable(String[] names,UserHandle user,boolean replacing){changed(names);}
+        @Override public void onPackagesUnavailable(String[] names,UserHandle user,boolean replacing){
+            if(!replacing)changed(names);
+        }
     };
     boolean listening;
     @Override protected void onStart(){
@@ -242,7 +269,7 @@ public final class Home extends Activity {
         if(!loaded||dirty||!listening||sortRequested)reload(false);
     }
     @Override protected void onStop(){
-        active=false;board.cancelDrag();
+        active=false;board.cancelDrag();handler.removeCallbacks(refresh);
         try{host.stopListening();}catch(RuntimeException ignored){}
         super.onStop();
     }
@@ -253,9 +280,19 @@ public final class Home extends Activity {
         super.onDestroy();
     }
     @Override protected void onNewIntent(Intent i){
-        super.onNewIntent(i);setIntent(i);close();board.cancelDrag();
+        super.onNewIntent(i);setIntent(i);
+        close();board.cancelDrag();
+        desk.animate().cancel();desk.setScaleX(1f);desk.setScaleY(1f);
         if(selecting)endSelection();
-        if(page!=0){page=0;render(false);}
+        // Reuse the live page, even if HOME interrupts a swipe or a sheet animation.
+        if(!board.layers.isEmpty()){
+            boolean moved=page!=0;
+            page=0;board.prepare(0);board.settled();
+            if(moved)updateDots();
+        }else{
+            page=0;render(false);
+        }
+        if(dirty&&!loading&&active)reload(false);
     }
     @Override public void onBackPressed(){
         if(board.dragging)board.cancelDrag();
@@ -263,7 +300,8 @@ public final class Home extends Activity {
         else if(page!=0){page=0;render(false);}
     }
     final Runnable refresh=()->{if(active&&!isDestroyed())reload(false);};
-    void changed(){
+    void changed(String... names){
+        Collections.addAll(changedPackages,names);
         dirty=true;
         handler.removeCallbacks(refresh);
         if(active)handler.postDelayed(refresh,280);
@@ -271,7 +309,7 @@ public final class Home extends Activity {
     final BroadcastReceiver packages=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){
             if(i.getBooleanExtra(Intent.EXTRA_REPLACING,false) && Intent.ACTION_PACKAGE_REMOVED.equals(i.getAction()))return;
-            changed();
+            if(i.getData()!=null)changed(i.getData().getSchemeSpecificPart());
         }
     };
     boolean access(){
@@ -288,6 +326,11 @@ public final class Home extends Activity {
         }catch(RuntimeException ignored){}
         return Collections.emptyMap();
     }
+    static final class Scan {
+        final LinkedHashMap<String,Entry> found=new LinkedHashMap<>();
+        final Set<String> removed=new HashSet<>();
+        final Set<Long> paused=new HashSet<>();
+    }
     void reload(boolean reorder){
         if(isDestroyed())return;
         if(reorder){
@@ -296,101 +339,151 @@ public final class Home extends Activity {
         }
         if(!active||selecting||board.busy()){refreshWaiting=true;dirty=true;return;}
         if(loading){dirty=true;return;}
-        loading=true;
-        if(dirty)artwork.clear();
-        dirty=false;
+        handler.removeCallbacks(refresh);
+        loading=true;dirty=false;refreshWaiting=false;
         final boolean sortNow=sortRequested;
-        int token=++epoch;
+        final boolean rankApps=sortNow||items.isEmpty();
+        final int token=++epoch;
+        Set<String> known=new HashSet<>();
+        for(Tile t:items)known.addAll(t.apps);
+        Set<String> changed=new HashSet<>(changedPackages);
+        changedPackages.clear();
         worker.execute(()->{
-            ArrayList<Entry> all=new ArrayList<>();
-            UserManager users=getSystemService(UserManager.class);
-            String dial="",camera="";
-            try{dial=getSystemService(android.telecom.TelecomManager.class).getDefaultDialerPackage();}catch(RuntimeException ignored){}
-            try{
-                ResolveInfo ri=pm.resolveActivity(new Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),PackageManager.MATCH_DEFAULT_ONLY);
-                if(ri!=null)camera=ri.activityInfo.packageName;
-            }catch(RuntimeException ignored){}
-            Map<String,UsageStats> recent=stats();
-            HashSet<Long> scanned=new HashSet<>();
-            List<UserHandle> profiles;
-            try{profiles=users.getUserProfiles();}catch(RuntimeException ex){profiles=Collections.singletonList(android.os.Process.myUserHandle());}
-            for(UserHandle user:profiles){
-                try{
-                    if(!user.equals(android.os.Process.myUserHandle())&&(!users.isUserUnlocked(user)||users.isQuietModeEnabled(user)))continue;
-                    long serial=users.getSerialNumberForUser(user);
-                    if(serial<0)continue;
-                    List<LauncherActivityInfo> found=launcher.getActivityList(null,user);
-                    if(found==null||found.isEmpty())continue;
-                    scanned.add(serial);
-                    for(LauncherActivityInfo a:found){
-                        if(a.getComponentName().getPackageName().equals(getPackageName()))continue;
-                        try{
-                            Entry e=new Entry(a,serial);
-                            e.priority=rank(e.pkg,dial,camera);
-                            UsageStats u=recent.get(e.pkg);
-                            if(u!=null&&user.equals(android.os.Process.myUserHandle()))e.usage=u.getTotalTimeInForeground();
-                            all.add(e);
-                        }catch(RuntimeException ignored){}
-                    }
-                }catch(RuntimeException ignored){}
+            Scan result=null;
+            try{result=discover(known,rankApps);}
+            catch(RuntimeException failed){android.util.Log.w("SoulHome","App discovery failed",failed);}
+            finally{
+                Scan completed=result;
+                handler.post(()->finishScan(token,completed,changed,sortNow));
             }
-            Collator sort=Collator.getInstance();
-            all.sort((a,b)->{
-                int x=Integer.compare(a.priority,b.priority);
-                if(x!=0)return x;
-                x=Long.compare(b.usage,a.usage);
-                return x!=0?x:sort.compare(a.name,b.name);
-            });
-            // Reserve one bottom position per priority category, including on dual-profile devices.
-            LinkedHashSet<Entry> ordered=new LinkedHashSet<>();
-            for(int i=0;i<4;i++)for(Entry e:all)if(e.priority==i){ordered.add(e);break;}
-            ordered.addAll(all);
-            runOnUiThread(()->{
-                if(isDestroyed()||token!=epoch)return;
-                loading=false;
-                if(!active||board.busy()||selecting){refreshWaiting=true;dirty=true;return;}
-                if(ordered.isEmpty()&&!items.isEmpty()){dirty=true;return;}
-                apps.clear();for(Entry e:ordered)apps.put(e.id,e);
-                synchronize(scanned,sortNow);
-                if(sortNow){
-                    sortRequested=false;
-                    prefs.edit().remove("sortWhenReady").apply();
-                }
-                if(prefs.getBoolean("dock",false)&&!prefs.getBoolean("seeded",false)&&!items.isEmpty()){
-                    seedDock(items);
-                    prefs.edit().putBoolean("seeded",true).apply();
-                }
-                loaded=true;save();render(false);
-                if(dirty||sortRequested)handler.post(refresh);
-            });
         });
     }
-    void synchronize(Set<Long> scanned,boolean reorder){
-        LinkedHashSet<String> missing=new LinkedHashSet<>(apps.keySet());
-        Iterator<Tile> iter=items.iterator();
-        while(iter.hasNext()){
-            Tile t=iter.next();
-            if(t.widget())continue;
-            Iterator<String> iter2=t.apps.iterator();
-            while(iter2.hasNext()){
-                String id=iter2.next();
-                if(missing.remove(id))continue;
-                try{ if(scanned.contains(Long.parseLong(id.substring(0,id.indexOf('|')))))iter2.remove(); }
-                catch(RuntimeException ex){iter2.remove();}
+    Scan discover(Set<String> known,boolean rankApps){
+        Scan result=new Scan();
+        UserManager users=getSystemService(UserManager.class);
+        UserHandle me=android.os.Process.myUserHandle();
+        List<UserHandle> profiles=users.getUserProfiles();
+        if(!profiles.contains(me))return null;
+        for(UserHandle user:profiles){
+            if(Thread.currentThread().isInterrupted())return null;
+            long serial=users.getSerialNumberForUser(user);
+            if(serial<0){if(user.equals(me))return null;continue;}
+            if(!user.equals(me)&&(!users.isUserUnlocked(user)||users.isQuietModeEnabled(user))){
+                result.paused.add(serial);continue;
             }
-            if(t.apps.isEmpty())iter.remove();
+            List<LauncherActivityInfo> found=launcher.getActivityList(null,user);
+            if(found==null||found.isEmpty()){
+                if(user.equals(me))return null;
+                continue;
+            }
+            int start=result.found.size();
+            for(LauncherActivityInfo activity:found){
+                if(activity.getComponentName().getPackageName().equals(getPackageName()))continue;
+                Entry e=new Entry(activity,serial);
+                result.found.put(e.id,e);
+            }
+            if(result.found.size()==start){
+                if(user.equals(me))return null;
+                continue;
+            }
+            // Bulk results can be incomplete during updates, unlock or profile changes.
+            // A second, package-specific lookup distinguishes those from removals.
+            String prefix=serial+"|";
+            Set<String> checked=new HashSet<>();
+            for(String id:known){
+                if(!id.startsWith(prefix)||result.found.containsKey(id))continue;
+                ComponentName c=ComponentName.unflattenFromString(id.substring(prefix.length()));
+                if(c==null){result.removed.add(id);continue;}
+                String pkg=c.getPackageName();
+                if(checked.add(pkg)){
+                    List<LauncherActivityInfo> individual=launcher.getActivityList(pkg,user);
+                    if(individual==null)return null;
+                    for(LauncherActivityInfo a:individual){
+                        Entry e=new Entry(a,serial);
+                        result.found.put(e.id,e);
+                    }
+                }
+                if(!result.found.containsKey(id)){
+                    if(launcher.isActivityEnabled(c,user))return null;
+                    result.removed.add(id);
+                }
+            }
         }
-        for(String id:missing)items.add(new Tile(id));
-        if(reorder){
-            HashMap<String,Integer> order=new HashMap<>();
-            for(String id:apps.keySet())order.put(id,order.size());
-            ArrayList<Tile> single=new ArrayList<>();
-            for(Tile t:items)if(!t.widget()&&!t.group()&&!t.pinned)single.add(t);
-            single.sort(Comparator.comparingInt(t->order.getOrDefault(t.apps.get(0),Integer.MAX_VALUE)));
-            int j=0;
-            for(int i=0;i<items.size();i++)if(!items.get(i).widget()&&!items.get(i).group())items.set(i,single.get(j++));
-            page=0;
+        if(rankApps)rankInitial(result,me);
+        return result;
+    }
+    void rankInitial(Scan result,UserHandle me){
+        String dial="",camera="";
+        try{dial=getSystemService(android.telecom.TelecomManager.class).getDefaultDialerPackage();}catch(RuntimeException ignored){}
+        try{
+            ResolveInfo ri=pm.resolveActivity(new Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),PackageManager.MATCH_DEFAULT_ONLY);
+            if(ri!=null)camera=ri.activityInfo.packageName;
+        }catch(RuntimeException ignored){}
+        Map<String,UsageStats> recent=stats();
+        ArrayList<Entry> all=new ArrayList<>(result.found.values());
+        for(Entry e:all){
+            e.priority=rank(e.pkg,dial,camera);
+            UsageStats u=recent.get(e.pkg);
+            if(u!=null&&e.user.equals(me))e.usage=u.getTotalTimeInForeground();
         }
+        Collator sort=Collator.getInstance();
+        all.sort((a,b)->{
+            int x=Integer.compare(a.priority,b.priority);
+            if(x!=0)return x;
+            x=Long.compare(b.usage,a.usage);
+            return x!=0?x:sort.compare(a.name,b.name);
+        });
+        result.found.clear();
+        for(int i=0;i<4;i++)for(Entry e:all)if(e.priority==i){result.found.put(e.id,e);break;}
+        for(Entry e:all)result.found.put(e.id,e);
+    }
+    void finishScan(int token,Scan result,Set<String> changed,boolean sortNow){
+        if(isDestroyed()||token!=epoch)return;
+        loading=false;
+        if(!active||board.busy()||selecting){
+            changedPackages.addAll(changed);refreshWaiting=true;dirty=true;return;
+        }
+        if(result==null||result.found.isEmpty()){
+            changedPackages.addAll(changed);dirty=true;
+            if(startup!=null){
+                startup.setText(tr("تعذّر تحميل التطبيقات. اضغط للمحاولة مجدداً","Couldn’t load apps. Tap to retry."));
+                startup.setOnClickListener(v->{failures=0;reload(false);});
+            }
+            handler.removeCallbacks(refresh);
+            if(failures<3)handler.postDelayed(refresh,500L<<failures++);
+            return;
+        }
+        failures=0;
+        if(startup!=null){root.removeView(startup);startup=null;}
+        boolean redraw=!loaded;
+        for(Entry e:apps.values()){
+            if(result.found.containsKey(e.id)||result.removed.contains(e.id))continue;
+            boolean paused=false;
+            for(long serial:result.paused)if(e.id.startsWith(serial+"|")){paused=true;break;}
+            if(!paused)result.found.put(e.id,e);
+        }
+        for(Entry e:result.found.values()){
+            Entry old=apps.get(e.id);
+            if(old==null||!old.name.equals(e.name))redraw=true;
+            if(changed.contains(e.pkg)){artwork.invalidate(e.id);redraw=true;}
+        }
+        if(!apps.keySet().equals(result.found.keySet()))redraw=true;
+        for(String id:result.removed)artwork.remove(id);
+        apps.clear();apps.putAll(result.found);
+        boolean layoutChanged=reconcile(items,apps.keySet(),result.removed,sortNow);
+        if(sortNow){
+            page=0;sortRequested=false;
+            prefs.edit().remove("sortWhenReady").apply();
+        }
+        if(prefs.getBoolean("dock",false)&&!prefs.getBoolean("seeded",false)&&!items.isEmpty()){
+            seedDock(items);layoutChanged=true;
+            prefs.edit().putBoolean("seeded",true).apply();
+        }
+        loaded=true;
+        if(layoutChanged)save();
+        if(redraw||layoutChanged){saveLocalNames();render(false);}
+        if(refreshResults!=null)refreshResults.run();
+        if(dirty||sortRequested){handler.removeCallbacks(refresh);handler.post(refresh);}
     }
     void save(){
         org.json.JSONArray data=new org.json.JSONArray();
@@ -411,19 +504,45 @@ public final class Home extends Activity {
         }catch(org.json.JSONException ignored){}
     }
 
+    // Reconstruct launchable personal tiles directly from the saved layout.
+    // Other profiles stay paused until Android confirms they are accessible.
+    void restoreLocalApps(){
+        if(items.isEmpty())return;
+        UserHandle me=android.os.Process.myUserHandle();
+        try{
+            long serial=getSystemService(UserManager.class).getSerialNumberForUser(me);
+            String prefix=serial+"|";
+            org.json.JSONObject names=new org.json.JSONObject(prefs.getString("localNames","{}"));
+            for(Tile tile:items)for(String id:tile.apps){
+                if(!id.startsWith(prefix))continue;
+                ComponentName component=ComponentName.unflattenFromString(id.substring(prefix.length()));
+                if(component!=null)apps.put(id,new Entry(null,serial,component,me,
+                        names.optString(id,component.getPackageName())));
+            }
+        }catch(org.json.JSONException|RuntimeException unavailable){
+            android.util.Log.w("SoulHome","Cannot restore saved app labels",unavailable);
+        }
+    }
+    void saveLocalNames(){
+        org.json.JSONObject names=new org.json.JSONObject();
+        try{
+            for(Entry e:apps.values())if(e.user.equals(android.os.Process.myUserHandle()))names.put(e.id,e.name);
+            prefs.edit().putString("localNames",names.toString()).apply();
+        }catch(org.json.JSONException ignored){}
+    }
     void edited(){prefs.edit().putBoolean("tilesEdited",true).apply();save();}
     void launch(String id){
         Entry e=apps.get(id);
         if(e==null){tell(tr("التطبيق غير متاح","App unavailable"));return;}
         try{
-            if(e.info.getUser().equals(android.os.Process.myUserHandle())){
-                Intent main=Intent.makeMainActivity(e.info.getComponentName());
+            if(e.user.equals(android.os.Process.myUserHandle())){
+                Intent main=Intent.makeMainActivity(e.component);
                 main.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(main);
-            }else launcher.startMainActivity(e.info.getComponentName(),e.info.getUser(),null,null);
+            }else launcher.startMainActivity(e.component,e.user,null,null);
             close();
         }catch(RuntimeException ex){
-            try{launcher.startMainActivity(e.info.getComponentName(),e.info.getUser(),null,null);close();}
+            try{launcher.startMainActivity(e.component,e.user,null,null);close();}
             catch(RuntimeException ignored){tell(tr("تعذّر فتح التطبيق","Could not open app"));changed();}
         }
     }
@@ -491,7 +610,7 @@ public final class Home extends Activity {
         p.leftMargin=x;p.topMargin=y;return p;
     }
     void render(boolean animate){
-        if(cw<=0||!loaded)return;
+        if(cw<=0||items.isEmpty())return;
         pages=arrange(items,cols,rows,dockEnabled);
         page=Math.max(0,Math.min(page,pages-1));
         dockItems.clear();
@@ -528,11 +647,16 @@ public final class Home extends Activity {
         switch(action){
             case UP:case LEFT:case RIGHT:
                 String target=prefs.getString("direction"+action,"");
-                if(!target.isEmpty()&&apps.containsKey(target))launch(target);
-                else pick(action);
+                if(!target.isEmpty())launch(target);
+                else if(action==UP)pick(action);
                 break;
             case SEARCH:search();break;
-            case QUICK:case ALERTS:if(!Panels.show(action==QUICK))panelSettings();break;
+            case QUICK:case ALERTS:
+                if(!Panels.show(action==QUICK)){
+                    if(!Panels.connected())panelSettings();
+                    else tell(tr("تعذّر فتح لوحة النظام","System panel unavailable"));
+                }
+                break;
         }
     }
 
@@ -542,10 +666,11 @@ public final class Home extends Activity {
         final HashMap<Tile,View> tiles=new HashMap<>();
         final HashMap<Tile,Boolean> priorPins=new HashMap<>();
         final Runnable warm=()->{
-            if(busy()||!active||!loaded)return;
+            if(busy()||!active||items.isEmpty())return;
             prepare(page+1);prepare(page-1);
         };
         float x0,y0,offset;
+        int transition;
         boolean stopped=true,dragging,sizing,swiping,moved,longHeld,scrollWidget,horizontal,settling;
         Tile held,hover,combine;
         int fromPage,fromW,fromH,edge;
@@ -557,7 +682,7 @@ public final class Home extends Activity {
         int direction(){return prefs.getBoolean("mirror",false)?-1:1;}
         void scheduleWarm(){removeCallbacks(warm);postOnAnimationDelayed(warm,80);}
         void resetLayers(){
-            removeCallbacks(warm);settling=false;offset=0;
+            removeCallbacks(warm);transition++;settling=false;offset=0;
             for(FrameLayout layer:layers.values())layer.animate().setListener(null).withEndAction(null).cancel();
             removeAllViews();layers.clear();tiles.clear();views.clear();
         }
@@ -630,7 +755,7 @@ public final class Home extends Activity {
             }
         }
         void settled(){
-            settling=false;offset=0;
+            transition++;settling=false;offset=0;
             Iterator<Map.Entry<Integer,FrameLayout>> it=layers.entrySet().iterator();
             while(it.hasNext()){
                 Map.Entry<Integer,FrameLayout> e=it.next();
@@ -644,14 +769,15 @@ public final class Home extends Activity {
             refreshCurrent();scheduleWarm();flush();
         }
         void settle(int change){
-            if(!loaded||layers.isEmpty()||(change==0&&offset==0))return;
+            if(layers.isEmpty()||(change==0&&offset==0))return;
             prepare(page+change);page+=change;settling=true;
+            final int token=++transition;
             if(change!=0)updateDots();
             for(Map.Entry<Integer,FrameLayout> e:layers.entrySet()){
                 ViewPropertyAnimator animation=e.getValue().animate()
                         .translationX((e.getKey()-page)*direction()*getWidth())
                         .setDuration(change==0?145:205).setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
-                if(e.getKey()==page)animation.withEndAction(this::settled);
+                if(e.getKey()==page)animation.withEndAction(()->{if(token==transition)settled();});
                 animation.start();
             }
         }
@@ -826,11 +952,12 @@ public final class Home extends Activity {
         }
     }
 
-    void close(){if(sheet!=null){Dialog old=sheet;sheet=null;old.dismiss();}}
+    void close(){if(sheet!=null){Dialog old=sheet;sheet=null;refreshResults=null;old.dismiss();}}
     void previewScale(float scale){
         desk.setPivotX(desk.getWidth()*.5f);
         desk.setPivotY(0);
         desk.animate().cancel();
+        if(desk.getScaleX()==scale&&desk.getScaleY()==scale)return;
         desk.animate().scaleX(scale).scaleY(scale).setDuration(235)
             .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f)).start();
     }
@@ -838,7 +965,7 @@ public final class Home extends Activity {
     LinearLayout sheet(String title,float fraction,Runnable back){
         close();
         Dialog dlg=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
-        sheet=dlg;
+        sheet=dlg;refreshResults=null;
         LinearLayout pane=line(true);pane.setBackground(box(bg,30));
         int nav=Build.VERSION.SDK_INT>=35?root.getPaddingBottom():0;
         pane.setPadding(d(16),d(10),d(16),d(12)+nav);
@@ -873,8 +1000,8 @@ public final class Home extends Activity {
             if(sheet==dlg&&active&&!isFinishing())back.run();
         });
         dlg.setOnDismissListener(d->{
-            if(sheet==dlg)sheet=null;
-            if(sheet==null)previewScale(1f);
+            if(sheet==dlg){sheet=null;refreshResults=null;}
+            if(sheet==null&&!isDestroyed())previewScale(1f);
         });
         dlg.show();
         int height=desk.getHeight()>0?desk.getHeight():getResources().getDisplayMetrics().heightPixels;
@@ -936,9 +1063,13 @@ public final class Home extends Activity {
     }
     String direction(int code){return code==UP?tr("سحب للأعلى","Swipe up"):code==LEFT?tr("سحب لليسار","Swipe left"):tr("سحب لليمين","Swipe right");}
     String downLabel(int mode){
-        if(mode==0)return tr("بحث التطبيقات والويب","Apps and web search");
-        return mode==1?tr("يمين للإعدادات السريعة، يسار للإشعارات","Right for quick settings, left for notifications"):
-                tr("يمين للإشعارات، يسار للإعدادات السريعة","Right for notifications, left for quick settings");
+        switch(mode){
+            case DOWN_NOTIFICATIONS:return tr("الإشعارات","Notifications");
+            case DOWN_TOOLS:return tr("الأدوات السريعة","Quick settings");
+            case SPLIT_QUICK_RIGHT:return tr("يمين للأدوات، يسار للإشعارات","Right for quick settings, left for notifications");
+            case SPLIT_QUICK_LEFT:return tr("يمين للإشعارات، يسار للأدوات","Right for notifications, left for quick settings");
+            default:return tr("بحث عام","Universal search");
+        }
     }
     void refreshGrid(){dimensions();render(false);}
     void settings(){
@@ -1004,28 +1135,53 @@ public final class Home extends Activity {
         section(l,tr("ألوان سول كيبورد","Soul Keyboard colors"));
         String[] names=ar?new String[]{"أسود","فضّي","حبر","فيروزي","أسود وذهبي","عنّابي"}
                           :new String[]{"Pure Black","Silver","Inkwell","Turquoise","Black & Gold","Burgundy"};
-        for(int i=0;i<colors.length;i+=3){
+        int available=Math.min(d(520),root.getWidth())-d(32);
+        float font=getResources().getConfiguration().fontScale;
+        int columns=available>=3*d(Math.max(106,90*font))?3:available>=2*d(Math.max(90,78*font))?2:1;
+        for(int i=0;i<colors.length;i+=columns){
             LinearLayout group=line(false);
-            for(int j=i;j<i+3;j++){
-                int index=j;int[] scheme=colors[j];
-                LinearLayout sample=line(true);sample.setGravity(Gravity.CENTER);
-                GradientDrawable border=box(scheme[0],19);
-                border.setStroke(d(index==tone?2:1),index==tone?ink:alpha(muted,100));
-                sample.setBackground(border);
-                LinearLayout swatches=line(false);
-                for(int color:new int[]{scheme[1],scheme[3],scheme[4]}){
-                    View v=new View(this);v.setBackground(box(color,7));swatches.addView(v,d(19),d(23));
-                    swatches.addView(new Space(this),d(2),1);
-                }
-                sample.addView(swatches);space(sample,6);sample.addView(label(names[index],12,scheme[2]));
-                sample.setOnClickListener(v->{prefs.edit().putString("theme",tones[index]).apply();palette();render(false);appearance();});
-                equal(group,sample,85);
+            group.setBaselineAligned(false);
+            for(int j=i;j<Math.min(i+columns,colors.length);j++){
+                LinearLayout sample=themeTile(j,names[j]);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);
+                lp.setMargins(d(3),0,d(3),0);group.addView(sample,lp);
             }
             l.addView(group,-1,-2);space(l,7);
         }
         row(l,R.drawable.ic_undo_2,tr("اتباع مظهر النظام","Follow system theme"),null,()->{
             prefs.edit().putString("theme","auto").apply();palette();render(false);appearance();
         });
+    }
+    LinearLayout themeTile(int index,String name){
+        int[] scheme=colors[index];
+        LinearLayout sample=line(true);
+        sample.setGravity(Gravity.CENTER);
+        sample.setMinimumHeight(d(88));
+        sample.setPadding(d(8),d(12),d(8),d(12));
+        sample.setSelected(index==tone);
+        sample.setContentDescription(name);
+        GradientDrawable border=box(scheme[0],19);
+        border.setStroke(d(index==tone?2:1),index==tone?ink:alpha(muted,100));
+        sample.setBackground(border);
+        // A bounded strip leaves equal space on both sides, including in RTL.
+        LinearLayout strip=line(false);
+        strip.setGravity(Gravity.CENTER);
+        strip.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        strip.setBaselineAligned(false);
+        for(int k:new int[]{1,3,4}){
+            View swatch=new View(this);swatch.setBackground(box(scheme[k],7));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);
+            lp.setMargins(d(1),0,d(1),0);strip.addView(swatch,lp);
+        }
+        sample.addView(strip,d(63),d(23));space(sample,6);
+        TextView caption=label(name,12,scheme[2]);
+        caption.setGravity(Gravity.CENTER);caption.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        caption.setMaxLines(2);caption.setEllipsize(TextUtils.TruncateAt.END);
+        sample.addView(caption,-1,-2);
+        sample.setOnClickListener(v->{
+            prefs.edit().putString("theme",tones[index]).apply();palette();render(false);appearance();
+        });
+        return sample;
     }
     void usageSheet(){
         LinearLayout help=sheet(tr("الترتيب حسب الاستخدام","Sort by usage"),.47f,null);
@@ -1057,14 +1213,25 @@ public final class Home extends Activity {
             row(l,action==RIGHT?R.drawable.ic_arrow_right:action==LEFT?R.drawable.ic_arrow_left:R.drawable.ic_arrow_up,
                 direction(action),e==null?tr("اختيار تطبيق","Choose app"):e.name,()->pick(action));
         }
-        row(l,R.drawable.ic_arrow_down,tr("سحب للأسفل","Swipe down"),downLabel(prefs.getInt("down",0)),()->{
-            LinearLayout options=sheet(tr("سحب للأسفل","Swipe down"),.48f,this::gestures);
-            for(int n:new int[]{0,1,2})row(options,n==prefs.getInt("down",0)?R.drawable.ic_check:R.drawable.ic_swap,downLabel(n),null,()->{
-                prefs.edit().putInt("down",n).apply();if(n==0)gestures();else panelSettings();
-            });
-        });
+        row(l,R.drawable.ic_arrow_down,tr("سحب للأسفل","Swipe down"),downLabel(prefs.getInt("down",DOWN_SEARCH)),this::downMenu);
         toggle(l,R.drawable.ic_swap,tr("عكس اتجاه الصفحات","Reverse page direction"),"mirror",false,()->render(false));
-        section(l,tr("السحبة تنقلك للصفحة المجاورة. إذا وصلت للنهاية، السحبة التالية تفتح التطبيق.","Swipes turn pages first. Swipe again at the end to open your shortcut."));
+        section(l,tr("السحبة تنقلك للصفحة المجاورة أولاً. عند آخر صفحة يفتح التطبيق المعيّن فقط.","Swipes turn pages first. At the edge, only an assigned shortcut opens."));
+    }
+    void downMenu(){
+        LinearLayout l=sheet(tr("سحب للأسفل","Swipe down"),.74f,this::gestures);
+        int selectedMode=prefs.getInt("down",DOWN_SEARCH);
+        for(int mode:new int[]{DOWN_NOTIFICATIONS,DOWN_TOOLS,DOWN_SEARCH,SPLIT_QUICK_RIGHT,SPLIT_QUICK_LEFT}){
+            if(mode==SPLIT_QUICK_RIGHT)section(l,tr("تقسيم حسب جهة السحب","Split by starting side"));
+            String detail=mode==DOWN_TOOLS?tr("الواي فاي والبلوتوث وبقية المفاتيح","Wi-Fi, Bluetooth and other controls")
+                    :mode==DOWN_SEARCH?tr("التطبيقات أولاً، ثم الويب عند طلب البحث","Search apps first, then submit to search the web"):null;
+            LinearLayout choice=row(l,mode==selectedMode?R.drawable.ic_check:mode==DOWN_SEARCH?R.drawable.ic_search:
+                    mode==DOWN_TOOLS?R.drawable.ic_settings:mode==DOWN_NOTIFICATIONS?R.drawable.ic_menu:R.drawable.ic_swap,
+                    downLabel(mode),detail,()->{
+                prefs.edit().putInt("down",mode).apply();
+                if(mode==DOWN_SEARCH||Panels.connected())gestures();else panelSettings();
+            });
+            choice.setSelected(mode==selectedMode);
+        }
     }
     void panelSettings(){
         LinearLayout l=sheet(tr("فتح لوحات النظام","System panels"),.47f,this::gestures);
@@ -1141,7 +1308,7 @@ public final class Home extends Activity {
             if((ev==null||ev.getAction()==KeyEvent.ACTION_DOWN)&&!field.getText().toString().trim().isEmpty())choose.accept(0);
             return true;
         });
-        update.run();
+        refreshResults=update;update.run();
         field.requestFocus();
         sheet.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         field.post(()->getSystemService(InputMethodManager.class).showSoftInput(field,InputMethodManager.SHOW_IMPLICIT));

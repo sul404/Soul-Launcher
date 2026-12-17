@@ -2,7 +2,7 @@ plugins {
     id 'com.android.application'
 }
 def packageNameOverride = providers.gradleProperty("soulAppId").orElse("com.sul404.soul").get()
-def codeOverride = providers.gradleProperty("soulVersionCode").orElse("3").get().toInteger()
+def codeOverride = providers.gradleProperty("soulVersionCode").orElse("4").get().toInteger()
 android {
     namespace "soul.home"
     compileSdk 35
@@ -11,7 +11,7 @@ android {
         minSdk 24
         targetSdk 35
         versionCode codeOverride
-        versionName "0.3.0"
+        versionName "0.3.1"
         testInstrumentationRunner "soul.home.HomeSmoke"
     }
     compileOptions {

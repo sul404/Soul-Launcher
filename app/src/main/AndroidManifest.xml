@@ -7,7 +7,7 @@
   <intent><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent>
  </queries>
  <application android:label="Soul Launcher" android:icon="@drawable/soul_mark" android:allowBackup="false" android:supportsRtl="true" android:theme="@android:style/Theme.Material.NoActionBar">
-  <activity android:name="soul.home.Home" android:exported="true" android:launchMode="singleTask" android:excludeFromRecents="true" android:stateNotNeeded="true" android:windowSoftInputMode="adjustResize">
+  <activity android:name="soul.home.Home" android:exported="true" android:launchMode="singleTask" android:excludeFromRecents="true" android:stateNotNeeded="false" android:windowSoftInputMode="adjustResize">
    <intent-filter>
     <action android:name="android.intent.action.MAIN"/>
     <category android:name="android.intent.category.HOME"/>

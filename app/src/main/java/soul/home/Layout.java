@@ -4,6 +4,9 @@ import java.util.*;
 
 final class Layout {
     static final int NONE=0, NEXT=1, BACK=2, LEFT=3, RIGHT=4, UP=5, SEARCH=6, QUICK=7, ALERTS=8;
+    // Values 1 and 2 are persisted by earlier releases.
+    static final int DOWN_SEARCH=0, SPLIT_QUICK_RIGHT=1, SPLIT_QUICK_LEFT=2,
+            DOWN_NOTIFICATIONS=3, DOWN_TOOLS=4;
     static int swipe(boolean left, boolean horizontal, boolean up, boolean rtl,
                      int page, int pages, boolean rightHalf, int down, boolean blocked) {
         if (blocked || page < 0 || page >= pages) return NONE;
@@ -13,8 +16,13 @@ final class Layout {
             return left ? LEFT : RIGHT;
         }
         if (up) return UP;
-        if (down == 0) return SEARCH;
-        return rightHalf == (down == 1) ? QUICK : ALERTS;
+        switch (down) {
+            case DOWN_NOTIFICATIONS: return ALERTS;
+            case DOWN_TOOLS: return QUICK;
+            case SPLIT_QUICK_RIGHT: return rightHalf ? QUICK : ALERTS;
+            case SPLIT_QUICK_LEFT: return rightHalf ? ALERTS : QUICK;
+            default: return SEARCH;
+        }
     }
 
     static final class Tile {
@@ -25,6 +33,43 @@ final class Layout {
         Tile(String key){ apps.add(key); }
         boolean widget(){ return widget >= 0; }
         boolean group(){ return apps.size()>1; }
+    }
+
+    // Omission from a bulk scan is not proof of uninstallation. Only remove IDs
+    // confirmed absent by an independent package lookup for the same profile.
+    static boolean reconcile(List<Tile> items, Collection<String> available,
+                             Set<String> removed, boolean reorder) {
+        if(available.isEmpty())return false;
+        LinkedHashSet<String> additions=new LinkedHashSet<>(available);
+        Set<String> seen=new HashSet<>();
+        boolean changed=false;
+        for(Iterator<Tile> it=items.iterator();it.hasNext();){
+            Tile t=it.next();
+            if(t.widget())continue;
+            for(Iterator<String> ids=t.apps.iterator();ids.hasNext();){
+                String id=ids.next();
+                if(!seen.add(id)||(!additions.remove(id)&&removed.contains(id))){
+                    ids.remove();changed=true;
+                }
+            }
+            if(t.apps.isEmpty()){it.remove();changed=true;}
+        }
+        for(String id:additions)items.add(new Tile(id));
+        if(reorder){
+            Map<String,Integer> order=new HashMap<>();
+            for(String id:available)order.put(id,order.size());
+            List<Integer> positions=new ArrayList<>();
+            List<Tile> single=new ArrayList<>();
+            for(int i=0;i<items.size();i++){
+                Tile t=items.get(i);
+                if(!t.widget()&&!t.group()&&!t.pinned){
+                    positions.add(i);single.add(t);
+                }
+            }
+            single.sort(Comparator.comparingInt(t->order.getOrDefault(t.apps.get(0),Integer.MAX_VALUE)));
+            for(int n=0;n<positions.size();n++)items.set(positions.get(n),single.get(n));
+        }
+        return changed||!additions.isEmpty()||reorder;
     }
 
     // Fills pages from the bottom. Keep the logical reading order when large tiles wrap.

@@ -9,7 +9,13 @@ public final class Panels extends AccessibilityService {
     @Override public void onDestroy(){ if(active==this)active=null; super.onDestroy(); }
     @Override public void onInterrupt(){}
     @Override public void onAccessibilityEvent(AccessibilityEvent ignored){}
+    @Override public boolean onUnbind(android.content.Intent intent){
+        if(active==this)active=null;
+        return super.onUnbind(intent);
+    }
+    static boolean connected(){return active!=null;}
     static boolean show(boolean quick){
-        return active!=null && active.performGlobalAction(quick?GLOBAL_ACTION_QUICK_SETTINGS:GLOBAL_ACTION_NOTIFICATIONS);
+        try{return connected() && active.performGlobalAction(quick?GLOBAL_ACTION_QUICK_SETTINGS:GLOBAL_ACTION_NOTIFICATIONS);}
+        catch(RuntimeException disconnected){return false;}
     }
 }

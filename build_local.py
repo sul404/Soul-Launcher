@@ -46,7 +46,7 @@ def build():
                       if number(p)>=(35,)],"Android SDK platform 35 or newer")
     aapt,aapt2,d8,align,signer = [executable(tools,n) for n in ("aapt","aapt2","d8","zipalign","apksigner")]
     javac = executable(jdk/"bin","javac")
-    app_id, version, original = "com.sul404.soul", 3, None
+    app_id, version, original = "com.sul404.soul", 4, None
     def cert(apk):
         result=run(signer,"verify","--print-certs",apk,capture=True)
         return re.search(r"certificate SHA-256 digest: ([0-9a-fA-F]+)", result).group(1)
@@ -72,7 +72,7 @@ def build():
         run(aapt2,"compile","--dir",src/"res","-o",t/"res.zip")
         run(aapt2,"link","-o",t/"unsigned.apk","-I",platform,"--manifest",local,"--java",gen,
             "--custom-package","soul.home","--min-sdk-version","24","--target-sdk-version","35",
-            "--version-code",version,"--version-name","0.3.0","-A",src/"assets",t/"res.zip")
+            "--version-code",version,"--version-name","0.3.1","-A",src/"assets",t/"res.zip")
         run(javac,"-encoding","UTF-8","-source","8","-target","8","-bootclasspath",platform,"-d",classes,
             *sorted((src/"java").rglob("*.java")),*sorted(gen.rglob("*.java")))
         with ZipFile(t/"input.jar","w",ZIP_DEFLATED) as jar:

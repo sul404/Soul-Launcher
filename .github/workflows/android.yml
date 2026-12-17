@@ -34,7 +34,7 @@ jobs:
           "$tools/aapt" dump badging Soul-Launcher.apk > badging.txt
           head -n 2 badging.txt
           grep -F "package: name='com.sul404.soul'" badging.txt
-          grep -F "versionCode='3' versionName='0.3.0'" badging.txt
+          grep -F "versionCode='4' versionName='0.3.1'" badging.txt
           if grep -F "android.permission.INTERNET" badging.txt; then exit 1; fi
           "$tools/aapt" dump xmltree Soul-Launcher.apk AndroidManifest.xml > manifest.txt
           grep -F 'android.intent.category.HOME' manifest.txt
@@ -89,3 +89,24 @@ jobs:
           adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           timeout 90s adb shell am instrument -w com.sul404.soul.test/soul.home.HomeSmoke | tee smoke.txt
           grep -F SOUL_SMOKE_OK smoke.txt || { adb logcat -b crash -d | tail -100; exit 1; }
+          # This disposable AVD has no user data. Verify actual system HOME dispatch,
+          # including cold launch without an in-memory catalog and repeated returns.
+          adb shell cmd package set-home-activity com.sul404.soul/soul.home.Home
+          adb shell am force-stop com.sul404.soul
+          adb shell am start -W -n com.sul404.soul/soul.home.Home -a android.intent.action.MAIN -c android.intent.category.HOME
+          for attempt in 1 2 3; do
+            adb shell am start -W -a android.settings.SETTINGS >/dev/null
+            adb shell input keyevent HOME
+            adb shell input keyevent HOME
+            adb shell uiautomator dump /sdcard/home.xml
+            adb pull /sdcard/home.xml home.xml
+            python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          nodes = list(ET.parse("home.xml").iter("node"))
+          apps = [n for n in nodes if n.get("package") == "com.sul404.soul"
+                  and n.get("class") == "android.widget.LinearLayout" and n.get("clickable") == "true"
+                  and n.get("content-desc") and n.get("bounds") != "[0,0][0,0]"]
+          assert apps, [(n.get("package"), n.get("class")) for n in nodes[:12]]
+          print("SOUL_HOME_OK", len(apps), "visible launch targets")
+          PY
+          done

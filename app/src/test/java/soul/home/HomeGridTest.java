@@ -73,6 +73,42 @@ public class HomeGridTest {
         assertEquals(normalize("الإعْـدَادات"),normalize("الاعدادات"));
         assertEquals("camera",normalize("  Camera "));
     }
+    @Test public void downUsesWholeScreenExceptForExplicitSplit(){
+        for(boolean right:new boolean[]{false,true})for(boolean mirror:new boolean[]{false,true}){
+            assertEquals(ALERTS,swipe(false,false,false,mirror,0,3,right,DOWN_NOTIFICATIONS,false));
+            assertEquals(QUICK,swipe(false,false,false,mirror,2,3,right,DOWN_TOOLS,false));
+            assertEquals(SEARCH,swipe(false,false,false,mirror,1,3,right,DOWN_SEARCH,false));
+            assertEquals(SEARCH,swipe(false,false,false,mirror,1,3,right,99,false));
+            assertEquals(right?QUICK:ALERTS,swipe(false,false,false,mirror,1,3,right,SPLIT_QUICK_RIGHT,false));
+            assertEquals(right?ALERTS:QUICK,swipe(false,false,false,mirror,1,3,right,SPLIT_QUICK_LEFT,false));
+            assertEquals(NONE,swipe(false,false,false,mirror,1,3,right,DOWN_TOOLS,true));
+        }
+    }
+    @Test public void emptyScanIsNeverDestructive(){
+        ArrayList<Tile> tiles=apps(5);
+        assertFalse(reconcile(tiles,Collections.emptyList(),new HashSet<>(Arrays.asList("app0","app1")),true));
+        assertEquals(5,tiles.size());
+    }
+    @Test public void incompleteScanKeepsFoldersPinsAndWidgets(){
+        ArrayList<Tile> tiles=apps(4);Tile pin=tiles.get(0);pin.pinned=true;
+        Tile folder=combine(tiles,Arrays.asList(tiles.get(1),tiles.get(2)));
+        Tile w=new Tile();w.widget=41;tiles.add(w);
+        assertFalse(reconcile(tiles,Arrays.asList("app3"),Collections.emptySet(),false));
+        assertEquals(Arrays.asList("app1","app2"),folder.apps);
+        assertTrue(reconcile(tiles,Arrays.asList("app1","app3","new"),Collections.singleton("app2"),false));
+        assertSame(pin,tiles.get(0));assertTrue(pin.pinned);
+        assertSame(w,tiles.get(3));assertEquals(1,folder.apps.size());
+        assertEquals("new",tiles.get(4).apps.get(0));
+    }
+    @Test public void sortingUsesSameSlotsForReadAndWrite(){
+        ArrayList<Tile> tiles=apps(7);Tile pinned=tiles.get(1);pinned.pinned=true;
+        Tile group=combine(tiles,Arrays.asList(tiles.get(3),tiles.get(4)));
+        List<String> ids=Arrays.asList("app6","app5","app4","app3","app2","app1","app0");
+        assertTrue(reconcile(tiles,ids,Collections.emptySet(),true));
+        assertSame(pinned,tiles.get(1));assertSame(group,tiles.get(3));
+        assertEquals("app6",tiles.get(0).apps.get(0));
+        assertEquals("app0",tiles.get(5).apps.get(0));
+    }
     @Test public void physicalEndOnlyOpensShortcutAtBoundary(){
         assertEquals(NEXT,swipe(true,true,false,false,0,2,false,0,false));
         assertEquals(LEFT,swipe(true,true,false,false,1,2,false,0,false));
