@@ -18,11 +18,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.UserManager;
 import android.provider.Settings;
-import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
-import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -96,19 +94,6 @@ public final class Home extends Activity {
         return getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
     }
 
-    void refreshRate() {
-        Display screen = getWindowManager().getDefaultDisplay();
-        Display.Mode nativeMode = screen.getMode();
-        float best = nativeMode.getRefreshRate();
-        for (Display.Mode m : screen.getSupportedModes()) {
-            if (m.getPhysicalWidth() == nativeMode.getPhysicalWidth() && m.getPhysicalHeight() == nativeMode.getPhysicalHeight())
-                best = Math.max(best, m.getRefreshRate());
-        }
-        WindowManager.LayoutParams params = getWindow().getAttributes();
-        params.preferredRefreshRate = best;
-        getWindow().setAttributes(params);
-    }
-
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         density = getResources().getDisplayMetrics().density;
@@ -123,7 +108,6 @@ public final class Home extends Activity {
         firstSetup = state == null ? !prefs.getBoolean("homePrompt", false) : state.getBoolean("firstSetup");
         root = new FrameLayout(this);
         ui.palette();
-        refreshRate();
         desk = new FrameLayout(this);
         root.addView(desk, -1, -1);
         board = new Board(this);
@@ -149,6 +133,7 @@ public final class Home extends Activity {
         board.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r <= l || b <= t || ((r - l) == or - ol && (b - t) == ob - ot && grid.cw > 0)) return;
             board.cancelDrag();
+            board.widgetEditor.dismiss();
             grid.dimensions();
             render(false);
             widgets.resumePending();
@@ -261,9 +246,7 @@ public final class Home extends Activity {
     @Override protected void onResume() {
         super.onResume();
         returningFromBackground = false;
-        // A HOME intent can briefly pause/resume this same Activity. Keep the live
-        // board and RemoteViews attached; repair only if something is missing.
-        repairHome(false);
+        if (!board.busy()) repairHome(false);
         widgets.resumePending();
         if (active && !catalog.loading && (catalog.dirty || !catalog.loaded)) catalog.reload(false);
     }
@@ -271,12 +254,8 @@ public final class Home extends Activity {
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (board == null || isDestroyed()) return;
-        if (!focused) {
-            board.cancelDrag();
-            return;
-        }
-        if (active && ui.sheet == null) {
-            repairHome(false);
+        if (focused && active && ui.sheet == null) {
+            if (!board.busy()) repairHome(false);
             if (!catalog.loading && (catalog.dirty || !catalog.loaded) && personalUnlocked()) catalog.reload(false);
         }
     }
@@ -285,6 +264,7 @@ public final class Home extends Activity {
         active = false;
         returningFromBackground = true;
         board.cancelDrag();
+        board.widgetEditor.dismiss();
         catalog.suspend();
         // Transient panels must not leave the desktop obscured after returning.
         if (!ui.settingsScreen) ui.close();
@@ -308,30 +288,32 @@ public final class Home extends Activity {
         super.onDestroy();
     }
 
-    @Override protected void onNewIntent(Intent i) {
-        super.onNewIntent(i);
-        setIntent(i);
-        if (wantsSettings(i)) {
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        boolean settingsRequested = wantsSettings(intent);
+        boolean homeAlreadyVisible = active && !returningFromBackground
+                && ui.sheet == null && !actions.selecting;
+        if (!settingsRequested && homeAlreadyVisible) return;
+
+        setIntent(intent);
+        if (settingsRequested) {
             board.cancelDrag();
+            board.widgetEditor.dismiss();
             ui.close();
             if (actions.selecting) actions.endSelection();
             repairHome(false);
             settings.settings();
         } else {
-            // The Android framework may deliver an intent and a resume even though
-            // we were already the focused home. Do not move, animate, or rebuild it.
-            returnToHome(active && !returningFromBackground && ui.sheet == null && !actions.selecting);
+            returnToHome(false);
         }
         if (catalog.dirty && !catalog.loading && active) catalog.reload(false);
     }
 
     void returnToHome(boolean alreadyVisible) {
-        if (alreadyVisible) {
-            repairHome(false);
-            return;
-        }
+        if (alreadyVisible) return;
         ui.close();
         board.cancelDrag();
+        board.widgetEditor.dismiss();
         if (actions.selecting) actions.endSelection();
         page = 0;
         repairHome(false);
@@ -398,6 +380,7 @@ public final class Home extends Activity {
 
     @Override public void onBackPressed() {
         if (board.input.dragging) board.cancelDrag();
+        else if (board.widgetEditor.isShowing()) board.widgetEditor.dismiss();
         else if (actions.selecting) actions.endSelection();
         else if (page != 0) {
             board.cancelDrag();

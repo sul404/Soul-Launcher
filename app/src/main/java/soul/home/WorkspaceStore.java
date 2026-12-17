@@ -30,7 +30,7 @@ final class WorkspaceStore {
     }
 
     private void persist(boolean userEdit) {
-        if (home.items.isEmpty()) return;
+        if (home.items.isEmpty() && !userEdit) return;
         String next = WorkspaceCodec.encode(home.items);
         if (next.equals(lastSnapshot)) return;
         Set<String> inventory = WorkspaceCodec.inventory(home.items);

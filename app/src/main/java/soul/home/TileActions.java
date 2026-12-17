@@ -6,14 +6,12 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.GridLayout;
 import android.widget.LinearLayout;
-import android.widget.Space;
 import android.widget.TextView;
 import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import soul.home.Layout.Tile;
 
 import static soul.home.Layout.DOCK;
@@ -204,52 +202,13 @@ final class TileActions {
 
     void options(Tile a) {
         if (!home.items.contains(a)) return;
-        AppEntry e = a.apps.isEmpty() ? null : home.apps.get(a.apps.get(0));
-        LinearLayout l = home.ui.sheet(a.widget() ? home.tr("حجم الودجت", "Widget size") : a.group() ? home.tr("تعديل المجموعة", "Edit folder") : e == null ? home.tr("تعديل", "Edit") : e.name, .56f, null);
-        if (a.widget() && a.page != DOCK) {
-            TextView count = home.ui.label(a.w + " × " + a.h, 20, home.ui.ink);
-            count.setGravity(Gravity.CENTER);
-            l.addView(count, -1, home.d(38));
-            home.widgets.finishResize();
-            ArrayList<Runnable> states = new ArrayList<>();
-            Runnable update = () -> {
-                home.store.edited();
-                for (Runnable state : states) state.run();
-                count.setText(String.format(Locale.ROOT, "%d × %d", a.w, a.h));
-            };
-            for (boolean horizontal : new boolean[]{true, false}) {
-                LinearLayout r = home.ui.line(false);
-                String axis = horizontal ? home.tr("العرض", "Width") : home.tr("الارتفاع", "Height");
-                r.addView(home.ui.label(axis, 16, home.ui.ink), new LinearLayout.LayoutParams(0, -2, 1));
-                for (int sign : new int[]{-1, 1}) {
-                    TextView b = home.ui.button(sign < 0 ? "−" : "+", () -> {
-                        home.widgets.resize(a, a.w + (horizontal ? sign : 0), a.h + (horizontal ? 0 : sign));
-                        update.run();
-                    }, false);
-                    b.setTextSize(21);
-                    b.setContentDescription(axis + (sign < 0 ? " −" : " +"));
-                    Runnable state = () -> {
-                        boolean enabled = home.widgets.canResize(a, horizontal, sign);
-                        b.setEnabled(enabled);
-                        b.setAlpha(enabled ? 1f : .38f);
-                    };
-                    states.add(state);
-                    state.run();
-                    r.addView(b, home.d(62), home.d(48));
-                    r.addView(new Space(home), home.d(6), 1);
-                }
-                l.addView(r, -1, home.d(50));
-            }
-            home.ui.space(l, 6);
+        if (a.widget()) {
+            home.board.widgetEditor.show(a);
+            return;
         }
-        if (a.widget()) home.ui.row(l, R.drawable.ic_undo_2, home.tr("إزالة الودجت", "Remove widget"), null, () -> {
-            if (!home.items.remove(a)) return;
-            home.widgets.hosts.remove(a.widget);
-            home.store.edited();
-            home.ui.close();
-            home.render(true);
-            home.widgets.release(a.widget);
-        });
+        AppEntry e = home.apps.get(a.apps.get(0));
+        LinearLayout l = home.ui.sheet(a.group() ? home.tr("تعديل المجموعة", "Edit folder")
+                : e == null ? home.tr("تعديل", "Edit") : e.name, .56f, null);
         if (a.group()) home.ui.row(l, R.drawable.ic_menu, home.tr("تسمية المجلد", "Rename folder"), title(a), () -> rename(a));
         if (a.group()) home.ui.row(l, R.drawable.ic_shapes, home.tr("فك المجموعة", "Ungroup"), null, () -> {
             split(home.items, a);

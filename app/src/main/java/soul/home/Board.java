@@ -9,6 +9,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import java.util.ArrayList;
@@ -26,8 +27,13 @@ import static soul.home.Layout.MAX_PINS;
 
 /** The resident page layers, tile placement and settling animation. */
 final class Board extends FrameLayout {
+    private static final PathInterpolator PAGE_EASING = new PathInterpolator(.22f, .64f, .32f, 1f);
+    static final PathInterpolator TILE_EASING = new PathInterpolator(.2f, .55f, .35f, 1f);
+    static final int TILE_DURATION = 215;
+
     final Home home;
     final BoardInput input;
+    final WidgetEditor widgetEditor;
     final HashMap<Integer, FrameLayout> layers = new HashMap<>();
     final HashMap<Tile, View> tiles = new HashMap<>();
     final HashMap<Tile, Boolean> tileDock = new HashMap<>();
@@ -51,6 +57,7 @@ final class Board extends FrameLayout {
         super(owner);
         home = owner;
         input = new BoardInput(this, owner);
+        widgetEditor = new WidgetEditor(this, owner);
         setClickable(true);
         setMotionEventSplittingEnabled(false);
     }
@@ -77,7 +84,7 @@ final class Board extends FrameLayout {
 
     void scheduleWarm() {
         removeCallbacks(warm);
-        postOnAnimationDelayed(warm, 80);
+        postOnAnimation(warm);
     }
 
     void cancelPageAnimation() {
@@ -91,6 +98,13 @@ final class Board extends FrameLayout {
         }
         settling = false;
         offset = 0;
+    }
+
+    float pausePageAnimation() {
+        float position = offset;
+        cancelPageAnimation();
+        offset = position;
+        return position;
     }
 
     void dropTile(Tile t) {
@@ -175,6 +189,7 @@ final class Board extends FrameLayout {
         }
         resetLayers();
         refreshCurrent();
+        widgetEditor.sync();
         if (!input.dragging) {
             refreshWidgets();
             scheduleWarm();
@@ -267,8 +282,8 @@ final class Board extends FrameLayout {
             v.setScaleY(1f);
             v.setTranslationX(slide ? oldX - x : 0);
             v.setTranslationY(slide ? oldY - y : 0);
-            if (slide) v.animate().translationX(0).translationY(0).setDuration(125)
-                    .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+            if (slide) v.animate().translationX(0).translationY(0).setDuration(TILE_DURATION)
+                    .setInterpolator(TILE_EASING).start();
             if (t.widget()) {
                 v.requestLayout();
                 v.invalidate();
@@ -403,7 +418,7 @@ final class Board extends FrameLayout {
         int next = home.page + (dx < 0 ? dir : -dir);
         prepare(next);
         float bounded = Math.max(-getWidth(), Math.min(getWidth(), dx));
-        offset = (next < 0 || next >= home.pages) ? bounded*.12f : bounded;
+        offset = (next < 0 || next >= home.pages) ? bounded * .16f : bounded;
         positionLayers(offset);
     }
 
@@ -413,6 +428,7 @@ final class Board extends FrameLayout {
         prune();
         resetLayers();
         refreshCurrent();
+        widgetEditor.sync();
         refreshWidgets();
         scheduleWarm();
         flush();
@@ -422,6 +438,7 @@ final class Board extends FrameLayout {
         if (layers.isEmpty() || (change == 0 && offset == 0)) return;
         int destination = Math.max(0, Math.min(home.page + change, home.pages - 1));
         int previous = home.page;
+        if (destination != previous) widgetEditor.dismiss();
         prepare(destination);
         // Convert the current physical offset to the destination's coordinate
         // space. One animator keeps both page layers on the same frame.
@@ -437,9 +454,10 @@ final class Board extends FrameLayout {
         settling = true;
         int token = ++transition;
         pageAnimator = ValueAnimator.ofFloat(initial, 0f);
-        pageAnimator.setDuration(previous == home.page ? 135 : Math.max(110, Math.min(220,
-                (long)(210 * Math.abs(initial) / Math.max(1, getWidth())))));
-        pageAnimator.setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f));
+        float distance = Math.min(1f, Math.abs(initial) / getWidth());
+        int base = destination == previous ? 190 : 255;
+        pageAnimator.setDuration(base + Math.round(distance * 145));
+        pageAnimator.setInterpolator(PAGE_EASING);
         pageAnimator.addUpdateListener(a -> {
             if (token == transition) {
                 offset = (float) a.getAnimatedValue();

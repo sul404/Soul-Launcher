@@ -1,0 +1,6 @@
+<resources>
+    <item name="widget_wider" type="id"/>
+    <item name="widget_narrower" type="id"/>
+    <item name="widget_taller" type="id"/>
+    <item name="widget_shorter" type="id"/>
+</resources>

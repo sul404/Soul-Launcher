@@ -80,7 +80,7 @@ def build():
         run(aapt2,"link","-o",t/"unsigned.apk","-I",platform,"--manifest",local,"--java",gen,
             "--custom-package","soul.home","--min-sdk-version","24","--target-sdk-version","35",
             "--version-code",version,"--version-name",version_name,"-A",src/"assets",t/"res.zip")
-        run(javac,"-encoding","UTF-8","-source","8","-target","8","-bootclasspath",platform,"-d",classes,
+        run(javac,"-encoding","UTF-8","--release","17","-classpath",platform,"-d",classes,
             *sorted((src/"java").rglob("*.java")),*sorted(gen.rglob("*.java")))
         with ZipFile(t/"input.jar","w",ZIP_DEFLATED) as jar:
             for path in sorted(classes.rglob("*.class")):

@@ -140,6 +140,21 @@ final class Layout {
         return -1;
     }
 
+    // The workspace is packed, so an empty cell means insert at that point
+    // in bottom-up reading order. Saved layouts do not need explicit gaps.
+    static boolean placeInGrid(List<Tile> items, Tile held, int page, int cols, int rows, int slot) {
+        Tile previous = null;
+        boolean unpinned = held.page == DOCK && held.pinned;
+        if (unpinned) held.pinned = false;
+        for (Tile target : items) {
+            if (target == held || target.page != page) continue;
+            int start = (rows - target.y - Math.min(rows, target.h)) * cols + target.x;
+            if (slot < start) return move(items, held, target, false, false) || unpinned;
+            previous = target;
+        }
+        return (previous != null && move(items, held, previous, true, false)) || unpinned;
+    }
+
     static boolean move(List<Tile> items, Tile a, Tile b, boolean after, boolean merge) {
         if (a == b || !items.contains(a) || !items.contains(b)) return false;
         if (merge && !a.widget() && !b.widget() && !a.group()) {

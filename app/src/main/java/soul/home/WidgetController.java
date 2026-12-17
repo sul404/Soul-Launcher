@@ -49,6 +49,8 @@ final class WidgetController {
     private AppWidgetProviderInfo resizeInfo(int id) {
         if (resizingId != id || resizeProvider == null) {
             resizeProvider = widgetInfo(id);
+            AppWidgetHostView view = hosts.get(id);
+            if (resizeProvider == null && view != null) resizeProvider = view.getAppWidgetInfo();
             resizingId = id;
         }
         return resizeProvider;
@@ -56,7 +58,7 @@ final class WidgetController {
 
     boolean canResize(Tile t, boolean x, int delta) {
         AppWidgetProviderInfo provider = resizeInfo(t.widget);
-        int current = x ? t.w : t.h;
+        int current = x ? Math.min(t.w, home.grid.cols) : Math.min(t.h, home.grid.rows);
         return provider != null && limit(provider, x, current + delta, current) != current;
     }
 
@@ -89,17 +91,31 @@ final class WidgetController {
         }
     }
 
-    void resize(Tile t, int w, int h) {
-        if (!t.widget() || !home.items.contains(t)) return;
+    boolean resize(Tile t, int w, int h) {
+        if (!t.widget() || !home.items.contains(t)) return false;
         AppWidgetProviderInfo p = resizeInfo(t.widget);
-        if (p == null) return;
-        w = limit(p, true, w, t.w);
-        h = limit(p, false, h, t.h);
-        if (w == t.w && h == t.h) return;
+        if (p == null) return false;
+        int currentWidth = Math.min(t.w, home.grid.cols);
+        int currentHeight = Math.min(t.h, home.grid.rows);
+        if (w != currentWidth) w = limit(p, true, w, currentWidth);
+        if (h != currentHeight) h = limit(p, false, h, currentHeight);
+        if (w == currentWidth) w = t.w;
+        if (h == currentHeight) h = t.h;
+        if (w == t.w && h == t.h) return false;
         t.w = w;
         t.h = h;
         home.reflow(true, false, t);
         if (home.board.input.sizing) home.board.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        return true;
+    }
+
+    void remove(Tile tile) {
+        if (!tile.widget() || !home.items.remove(tile)) return;
+        hosts.remove(tile.widget);
+        finishResize();
+        home.store.edited();
+        home.reflow(true, false);
+        release(tile.widget);
     }
 
     View widgetView(Tile t, int w, int h) {
@@ -119,7 +135,7 @@ final class WidgetController {
         TextView fallback = home.ui.label(home.tr("الودجت غير متاح", "Widget unavailable"), 14, home.ui.ink);
         fallback.setBackground(home.ui.box(home.ui.key, 23));
         fallback.setGravity(Gravity.CENTER);
-        fallback.setOnClickListener(v -> home.actions.options(t));
+        fallback.setOnClickListener(v -> home.board.widgetEditor.show(t));
         return fallback;
     }
 

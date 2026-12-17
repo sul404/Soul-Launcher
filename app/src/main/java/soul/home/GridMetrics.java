@@ -37,10 +37,23 @@ final class GridMetrics {
         if (w > h) rows = Math.min(rows, Math.max(2, available / home.d(50)));
         cw = Math.max(1, (w - 2 * side) / cols);
         ch = Math.max(1, available / rows);
+        startTop += Math.max(0, available - rows * ch);
         gridLeft = (w - cw * cols) / 2;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) home.dots.getLayoutParams();
-        lp.bottomMargin = bottomSpace + dockHeight;
-        home.dots.setLayoutParams(lp);
+        int dotsMargin = bottomSpace + dockHeight;
+        if (lp.bottomMargin != dotsMargin) {
+            lp.bottomMargin = dotsMargin;
+            home.dots.setLayoutParams(lp);
+        }
+    }
+
+    int slotAt(float x, float y) {
+        int w = home.board.getWidth();
+        if (x < 0 || x >= w || y < startTop || cw <= 0 || ch <= 0) return -1;
+        int localX = (home.rtl() ? w - 1 - (int) x : (int) x) - gridLeft;
+        int localY = (int) y - startTop;
+        if (localX < 0 || localX >= cols * cw || localY >= rows * ch) return -1;
+        return (rows - 1 - localY / ch) * cols + localX / cw;
     }
 
     int dockCell() {

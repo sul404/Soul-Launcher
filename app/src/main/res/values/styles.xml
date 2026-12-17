@@ -1,0 +1,5 @@
+<resources>
+ <style name="SoulHome" parent="android:style/Theme.Material.NoActionBar">
+  <item name="android:windowAnimationStyle">@null</item>
+ </style>
+</resources>

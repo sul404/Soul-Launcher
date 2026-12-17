@@ -19,8 +19,9 @@ final class BoardInput {
     private final Board board;
     private final Home home;
     private DragEdit edit;
-    float x0, y0, grabX, grabY;
+    float x0, y0, grabX, grabY, pageStart, lastX, lastY;
     boolean stopped = true, dragging, sizing, swiping, moved, longHeld, scrollWidget, horizontal;
+    boolean continuingPage, forwardingControl;
     Tile held, hover, combine;
     int edge;
     boolean after, center, previewed;
@@ -73,12 +74,14 @@ final class BoardInput {
         View child = home.views.get(held);
         if (child == null || child.getWidth() < 1 || child.getHeight() < 1) return;
         dragging = true;
+        if (held.widget()) board.widgetEditor.show(held);
     }
 
-    // A long press used to allocate a full widget image even to show the menu.
+    // Capture a bounded ghost only after a move has crossed the touch slop.
     private void startMove() {
         edit = new DragEdit(home.items, held, home.page);
         if (!sizing) {
+            board.widgetEditor.dismiss();
             View child = home.views.get(held);
             if (child == null || child.getWidth() == 0 || child.getHeight() == 0) return;
             int w = child.getWidth(), h = child.getHeight();
@@ -118,7 +121,8 @@ final class BoardInput {
             combine = hover;
             View v = home.views.get(hover);
             if (v != null) {
-                if (!home.grid.reduceMotion) v.animate().scaleX(.82f).scaleY(.82f).setDuration(130).start();
+                if (!home.grid.reduceMotion) v.animate().scaleX(.88f).scaleY(.88f)
+                        .setDuration(Board.TILE_DURATION).setInterpolator(Board.TILE_EASING).start();
                 home.board.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             }
             return;
@@ -141,18 +145,20 @@ final class BoardInput {
     void clearHover() {
         home.handler.removeCallbacks(over);
         View v = home.views.get(combine);
-        if (v != null && !home.grid.reduceMotion) v.animate().scaleX(1).scaleY(1).setDuration(120).start();
+        if (v != null && !home.grid.reduceMotion) v.animate().scaleX(1).scaleY(1)
+                .setDuration(Board.TILE_DURATION).setInterpolator(Board.TILE_EASING).start();
         hover = combine = null;
         previewed = false;
     }
 
     void drag(float x, float y) {
-        if (!moved && Math.hypot(x - x0, y - y0) < slop) return;
+        if (!moved && Math.hypot(x - x0, y - y0) < (sizing ? Math.max(1, slop / 2) : slop)) return;
         if (!moved) startMove();
         moved = true;
         if (sizing) {
-            int w = edit.width + Math.round((home.rtl() ? -1 : 1) * (x - x0) / home.grid.cw);
-            int h = edit.height + Math.round((y0 - y) / home.grid.ch);
+            int w = Math.min(edit.width, home.grid.cols)
+                    + Math.round((home.rtl() ? -1 : 1) * (x - x0) / home.grid.cw);
+            int h = Math.min(edit.height, home.grid.rows) + Math.round((y0 - y) / home.grid.ch);
             home.widgets.resize(held, w, h);
             return;
         }
@@ -185,15 +191,23 @@ final class BoardInput {
     }
 
     void cancelDrag() {
-        if (board.settling || board.offset != 0) home.board.settled();
-        if (!stopped || dragging || swiping) finish(false);
+        if (!stopped) {
+            if (!dragging && !swiping && !continuingPage) {
+                long now = SystemClock.uptimeMillis();
+                MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, lastX, lastY, 0);
+                board.dispatchChildren(cancel);
+                cancel.recycle();
+            }
+            finish(false);
+        }
+        if (board.settling || board.offset != 0) board.settled();
     }
 
     void finish(boolean commit) {
         home.handler.removeCallbacks(hold);
         home.handler.removeCallbacks(flip);
         edge = 0;
-        Tile menu = commit && dragging && !moved ? held : null;
+        Tile menu = commit && dragging && !moved && !sizing ? held : null;
         if (dragging && moved) {
             Tile focus = held;
             boolean merged = false;
@@ -204,12 +218,13 @@ final class BoardInput {
                     merged = move(home.items, held, combine, false, true);
                     focus = combine;
                 }
-                else if (!sizing && home.grid.dockEnabled && !held.widget() && lastY >= home.grid.dockTop && lastY < home.grid.dockTop + home.grid.dockHeight && home.dockItems.size()<MAX_PINS) held.pinned = true;
-                else if (!sizing && held.page != home.page && lastY < home.grid.dockTop && hover == null) {
-                    Tile last = null;
-                    for (Tile a : home.items) if (a.page == home.page && a != held) last = a;
-                    held.pinned = false;
-                    if (last != null) move(home.items, held, last, true, false);
+                else if (!sizing && home.grid.dockEnabled && !held.widget()
+                        && lastY >= home.grid.dockTop && lastY < home.grid.dockTop + home.grid.dockHeight
+                        && home.dockItems.size() < MAX_PINS) {
+                    held.pinned = true;
+                } else if (!sizing && hover == null && hit(lastX, lastY) == null) {
+                    int slot = home.grid.slotAt(lastX, lastY);
+                    if (slot >= 0) Layout.placeInGrid(home.items, held, home.page, home.grid.cols, home.grid.rows, slot);
                 }
             } else {
                 edit.cancel();
@@ -236,51 +251,76 @@ final class BoardInput {
         longHeld = false;
         sizing = false;
         scrollWidget = false;
+        continuingPage = false;
+        forwardingControl = false;
         home.board.flush();
         if (menu != null) home.actions.options(menu);
     }
 
-    float lastY;
+    private boolean down(MotionEvent event, float x, float y) {
+        if (!stopped) cancelDrag();
+        x0 = x;
+        y0 = y;
+        moved = stopped = swiping = longHeld = scrollWidget = false;
+        continuingPage = board.settling;
+        pageStart = continuingPage ? board.pausePageAnimation() : 0;
+        if (continuingPage) return true;
+
+        Tile resize = board.widgetEditor.resizeTarget(x, y);
+        if (resize != null) {
+            held = resize;
+            dragging = sizing = longHeld = true;
+            return true;
+        }
+        forwardingControl = board.widgetEditor.hitRemove(x, y);
+        if (!forwardingControl) {
+            board.widgetEditor.dismiss();
+            held = hit(x, y);
+            home.handler.postDelayed(hold, Math.max(340, ViewConfiguration.getLongPressTimeout() - 65));
+        }
+        return board.dispatchChildren(event) || forwardingControl;
+    }
 
     boolean dispatch(MotionEvent ev) {
         float x = ev.getX(), y = ev.getY();
+        lastX = x;
         lastY = y;
         int act = ev.getActionMasked();
-        if (act == MotionEvent.ACTION_DOWN) {
-            if (!stopped) cancelDrag();
-            if (board.settling) home.board.settled();
-            x0 = x;
-            y0 = y;
-            moved = stopped = swiping = longHeld = scrollWidget = false;
-            held = hit(x, y);
-            sizing = held != null && held.widget() && held.page != DOCK && (home.rtl() ? x - home.grid.left(held) < home.d(21) : home.grid.left(held) + home.grid.width(held) - x < home.d(21)) && y - home.grid.top(held) < home.d(22);
-            home.handler.postDelayed(hold, Math.max(340, ViewConfiguration.getLongPressTimeout() - 65));
-        } else if (act == MotionEvent.ACTION_CANCEL || act == MotionEvent.ACTION_POINTER_DOWN) {
+        if (act == MotionEvent.ACTION_DOWN) return down(ev, x, y);
+        if (stopped) return true;
+        if (act == MotionEvent.ACTION_CANCEL || act == MotionEvent.ACTION_POINTER_DOWN) {
             stopChildren(ev);
-            cancelDrag();
+            if (!dragging && board.offset != 0) board.settle(0);
+            finish(false);
             return true;
         }
-        if (stopped) return true;
+        if (forwardingControl) {
+            board.dispatchChildren(ev);
+            if (act == MotionEvent.ACTION_UP) finish(true);
+            return true;
+        }
+        float dx = x - x0, dy = y - y0;
         if (act == MotionEvent.ACTION_MOVE) {
             if (dragging) {
                 drag(x, y);
                 return true;
             }
             if (longHeld) return true;
-            float dx = x - x0, dy = y - y0;
             if (!swiping && !scrollWidget && Math.hypot(dx, dy) > slop) {
                 home.handler.removeCallbacks(hold);
-                horizontal = Math.abs(dx)>Math.abs(dy);
+                horizontal = Math.abs(dx) > Math.abs(dy);
+                if (continuingPage && !horizontal) return true;
                 if (!home.actions.selecting && held != null && held.widget() && !horizontal) scrollWidget = true;
                 else {
-                    stopChildren(ev);
+                    if (!continuingPage) stopChildren(ev);
                     swiping = true;
                 }
             }
             if (swiping) {
-                if (horizontal) home.board.follow(dx);
+                if (horizontal) board.follow(pageStart + dx);
                 return true;
             }
+            if (continuingPage) return true;
         }
         if (act == MotionEvent.ACTION_UP) {
             home.handler.removeCallbacks(hold);
@@ -289,10 +329,14 @@ final class BoardInput {
                 finish(true);
                 return true;
             }
-            if (swiping) {
-                float dx = x - x0, dy = y - y0;
-                if (Math.abs(horizontal ? dx : dy)>Math.max(slop * 2, home.d(42))) home.performSwipe(horizontal ? dx : 0, horizontal ? 0 : dy, x0);
-                else home.board.settle(0);
+            if (swiping || continuingPage) {
+                if (swiping && Math.abs(horizontal ? dx : dy) > Math.max(slop * 2, home.d(42))) {
+                    float end = pageStart + dx;
+                    boolean stayedOnDestination = continuingPage
+                            && (Math.abs(end) < home.d(42) || Math.signum(end) != Math.signum(dx));
+                    if (horizontal && stayedOnDestination) board.settle(0);
+                    else home.performSwipe(horizontal ? dx : 0, horizontal ? 0 : dy, x0);
+                } else board.settle(0);
                 finish(true);
                 return true;
             }

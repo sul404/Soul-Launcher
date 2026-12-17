@@ -67,6 +67,55 @@ public class HomeGridTest {
         assertEquals(1,widget.page);assertEquals(4,widget.w);assertEquals(3,widget.h);
         assertTrue(all.contains(widget));assertEquals(13,all.size());
     }
+    @Test public void droppingIntoAnEmptyCellMovesTheAppInReadingOrder() {
+        ArrayList<Tile> all = apps(6);
+        Tile first = all.get(0);
+        first.pinned = true;
+        arrange(all, 4, 4, false);
+        assertTrue(placeInGrid(all, first, 0, 4, 4, 11));
+        assertSame(first, all.get(5));
+        assertTrue(first.pinned); // The hidden dock settings survive.
+        arrange(all, 4, 4, true);
+        assertEquals(DOCK, first.page);
+        assertTrue(placeInGrid(all, first, 0, 4, 4, 0));
+        assertSame(first, all.get(1));
+        assertFalse(first.pinned);
+    }
+
+    @Test public void widgetSpansAndDockDoNotOverlapAcrossSupportedGrids() {
+        Random random = new Random(404);
+        for (int cols = 3; cols <= 6; cols++) for (int rows = 4; rows <= 10; rows++) {
+            for (boolean dock : new boolean[]{false, true}) {
+                ArrayList<Tile> all = apps(84);
+                for (int index = 0; index < 15; index++) {
+                    Tile widget = new Tile();
+                    widget.widget = 100 + index;
+                    widget.w = 1 + random.nextInt(6);
+                    widget.h = 1 + random.nextInt(10);
+                    all.add(random.nextInt(all.size()), widget);
+                }
+                seedDock(all);
+                int pages = arrange(all, cols, rows, dock);
+                boolean[][][] used = new boolean[pages][rows][cols];
+                Set<Integer> dockSlots = new HashSet<>();
+                for (Tile t : all) {
+                    if (t.page == DOCK) {
+                        assertTrue(dock && t.pinned && !t.widget());
+                        assertTrue(dockSlots.add(t.x));
+                        continue;
+                    }
+                    for (int y = t.y; y < t.y + Math.min(t.h, rows); y++) {
+                        for (int x = t.x; x < t.x + Math.min(t.w, cols); x++) {
+                            assertFalse(used[t.page][y][x]);
+                            used[t.page][y][x] = true;
+                        }
+                    }
+                }
+                assertEquals(dock ? MAX_PINS : 0, dockSlots.size());
+            }
+        }
+    }
+
     @Test public void resizeClampsToProviderAndGrid(){
         assertEquals(2,widgetSpan(1,3,6,80,125,360,true));
         assertEquals(4,widgetSpan(5,3,6,80,125,360,true));

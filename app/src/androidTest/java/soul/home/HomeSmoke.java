@@ -1,6 +1,7 @@
 package soul.home;
 
 import android.app.*;
+import android.appwidget.AppWidgetProviderInfo;
 import android.content.*;
 import android.os.*;
 import android.view.*;
@@ -80,6 +81,12 @@ public final class HomeSmoke extends Instrumentation {
         }
         return false;
     }
+    private AppWidgetProviderInfo widgetInfo() {
+        AppWidgetProviderInfo info = new AppWidgetProviderInfo();
+        info.provider = new ComponentName(home.getPackageName(), "soul.home.TestWidget");
+        info.resizeMode = AppWidgetProviderInfo.RESIZE_BOTH;
+        return info;
+    }
     private void checkHome(){
         FrameLayout current=home.board.layers.get(0);
         check(home.page==0&&current!=null&&current.isShown()&&current.getChildCount()>0,"No current home");
@@ -157,8 +164,18 @@ public final class HomeSmoke extends Instrumentation {
                 check(home.pages>=2,"Overflow pages");
                 swipeLeft();
                 check(home.page==1,"Release failed: "+home.page+"/"+home.pages+" sheet="+(home.ui.sheet!=null));
+                var animation = home.board.pageAnimator;
+                check(animation != null, "Expected the page to be settling");
+                float position = home.board.offset;
+                home.onNewIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+                check(home.board.pageAnimator == animation && home.board.offset == position,
+                        "HOME interrupted an in-progress page animation");
+                float x = home.board.getWidth() / 2f, y = home.board.getHeight() / 2f;
+                touch(MotionEvent.ACTION_DOWN, x, y);
+                check(home.board.offset == position, "Repeating a swipe snapped the page");
+                touch(MotionEvent.ACTION_UP, x, y);
             });
-            SystemClock.sleep(320);
+            SystemClock.sleep(480);
             ui(()->{
                 check(home.page==1,"After settle: "+home.page+"/"+home.pages+" items="+home.items.size());
                 FrameLayout visible=home.board.layers.get(1);
@@ -294,13 +311,31 @@ public final class HomeSmoke extends Instrumentation {
                 tile.w=3;tile.h=3;home.reflow(true,false);
                 check(home.views.get(tile)==widget&&widget.getChildAt(0)==child&&widget.getVisibility()==View.VISIBLE,
                         "Resize replaced or hid widget content");
-                home.actions.options(tile);
-                home.ui.close();home.returnToHome(true);
-                check(home.views.get(tile)==widget&&widget.getVisibility()==View.VISIBLE,"HOME hid resized widget");
-                // Force an interrupted drag to leave the host invisible, then repair.
+                widget.setAppWidget(tile.widget, widgetInfo());
+                beginMove(tile);
+                touch(MotionEvent.ACTION_UP, home.grid.left(tile) + home.grid.width(tile) / 2f,
+                        home.grid.top(tile) + home.grid.height(tile) / 2f);
+                check(home.board.widgetEditor.isShowing() && home.ui.sheet == null, "Widget controls opened a dialog");
+                float x = home.grid.left(tile) + (home.rtl() ? 1 : home.grid.width(tile) - 1);
+                float y = home.grid.top(tile) + 1;
+                touch(MotionEvent.ACTION_DOWN, x, y);
+                check(home.board.input.sizing, "The visible resize control needs another long press");
+                touch(MotionEvent.ACTION_MOVE, x + (home.rtl() ? home.grid.cw : -home.grid.cw), y);
+                touch(MotionEvent.ACTION_UP, x + (home.rtl() ? home.grid.cw : -home.grid.cw), y);
+                check(tile.w == 2 && home.views.get(tile) == widget, "Direct resize did not keep the live host");
+                home.returnToHome(true);
+                check(home.board.widgetEditor.isShowing() && widget.getVisibility()==View.VISIBLE, "HOME hid resized widget");
                 widget.setVisibility(View.INVISIBLE);home.repairHome(false);
                 check(widget.getVisibility()==View.VISIBLE&&widget.getChildAt(0)==child,"Hidden widget did not recover");
-                home.items.remove(tile);home.widgets.hosts.remove(tile.widget);home.reflow(false,false);
+            });
+            ui(()->{
+                Tile tile = home.items.stream().filter(t -> t.widget == 991).findFirst().orElseThrow(() -> new AssertionError("Widget fixture missing"));
+                float x = home.grid.left(tile) + (home.rtl() ? home.grid.width(tile) - 1 : 1);
+                float y = home.grid.top(tile) + 1;
+                touch(MotionEvent.ACTION_DOWN, x, y);
+                touch(MotionEvent.ACTION_UP, x, y);
+                check(!home.items.contains(tile) && !home.widgets.hosts.containsKey(tile.widget)
+                        && home.ui.sheet == null, "The delete control did not remove the widget inline");
                 // Reconstruct the persisted personal layout before a package result is available.
                 home.items.removeIf(t->!t.widget()&&t.apps.get(0).startsWith("-9|"));
                 home.store.save();home.apps.clear();home.items.clear();home.catalog.loaded=false;
@@ -312,7 +347,7 @@ public final class HomeSmoke extends Instrumentation {
                 homeKey();
                 home.finish();
             });
-            result.putString("stream","SOUL_SMOKE_OK  Cold restore, portrait, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, cancel, undo, reduced motion, drag lock, groups, dock, widget identity and snapshot recovery\n");
+            result.putString("stream","SOUL_SMOKE_OK  Cold restore, portrait, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, cancel, undo, reduced motion, drag lock, groups, dock, inline widget resize and removal, widget identity and snapshot recovery\n");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable ex){
             result.putString("stream","SOUL_SMOKE_FAILED  "+android.util.Log.getStackTraceString(ex));
