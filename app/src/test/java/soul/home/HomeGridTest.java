@@ -30,11 +30,12 @@ public class HomeGridTest {
         assertEquals(3,arrange(all,6,10,false));
         assertEquals(4,seedDock(all));
     }
-    @Test public void dockNeverConsumesWidgetsOrLargeTiles(){
+    @Test public void dockNeverConsumesWidgetsAndLegacyAppsBecomeSingleCell(){
         ArrayList<Tile> all=apps(8);all.get(0).w=2;
         Tile widget=new Tile();widget.widget=19;widget.w=3;widget.h=3;all.add(1,widget);
         assertEquals(4,seedDock(all));arrange(all,4,7,true);
-        assertFalse(widget.pinned);assertFalse(all.get(0).pinned);
+        assertFalse(widget.pinned);assertTrue(all.get(0).pinned);
+        assertEquals(1,all.get(0).w);assertEquals(3,widget.w);assertEquals(3,widget.h);
         assertEquals(0,widget.page);assertEquals(DOCK,all.get(2).page);
     }
     @Test public void selectionRetainsOrder(){
@@ -56,6 +57,15 @@ public class HomeGridTest {
         assertEquals(Arrays.asList("app0","app1","app2"),a.apps);
         split(all,a);assertEquals(7,all.size());
         for(int i=0;i<6;i++)assertEquals("app"+i,all.get(i).apps.get(0));
+    }
+    @Test public void widgetGrowingAcrossPageBoundaryRemainsInLayout(){
+        ArrayList<Tile> all=apps(12);
+        Tile widget=new Tile();widget.widget=23;widget.w=1;widget.h=1;
+        all.add(11,widget);arrange(all,4,4,false);
+        widget.w=4;widget.h=3;
+        assertEquals(2,arrange(all,4,4,false));
+        assertEquals(1,widget.page);assertEquals(4,widget.w);assertEquals(3,widget.h);
+        assertTrue(all.contains(widget));assertEquals(13,all.size());
     }
     @Test public void resizeClampsToProviderAndGrid(){
         assertEquals(2,widgetSpan(1,3,6,80,125,360,true));
