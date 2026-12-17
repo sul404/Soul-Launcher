@@ -62,7 +62,10 @@ jobs:
           export ANDROID_USER_HOME="$HOME/.android"
           export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           mkdir -p "$ANDROID_AVD_HOME"
+          adb version
+          adb start-server
           echo no | "$cli/avdmanager" create avd -n soul -k "$image" -d pixel_6 -p "$ANDROID_AVD_HOME/soul.avd" --force
           "$cli/avdmanager" list avd
           if [ ! -f "$ANDROID_AVD_HOME/soul.ini" ] && [ -f "$ANDROID_AVD_HOME/soul.avd/config.ini" ]; then
@@ -82,7 +85,7 @@ jobs:
           done
           if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" != 1 ]]; then tail -60 emulator.log; exit 1; fi
           adb shell input keyevent 82
-          adb install Soul-Launcher.apk
+          adb install -t Soul-Launcher.apk
           adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          adb shell am instrument -w com.sul404.soul.test/soul.home.HomeSmoke | tee smoke.txt
+          timeout 90s adb shell am instrument -w com.sul404.soul.test/soul.home.HomeSmoke | tee smoke.txt
           grep -F SOUL_SMOKE_OK smoke.txt || { adb logcat -b crash -d | tail -100; exit 1; }
