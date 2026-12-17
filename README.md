@@ -1,15 +1,15 @@
 # Soul Launcher 0.4.0
 
-Soul is an Android home screen with automatic app discovery, a bottom-up grid, optional dock and widgets. The application ID is `com.sul404.soul`, the Android namespace is `soul.home` and the version code is **9**. The minimum Android API is 24.
+Soul is an Android home screen with automatic app discovery, a bottom-up grid, optional dock and widgets. The application ID is `com.sul404.soul`, the Android namespace is `soul.home` and the version code is **10**. The minimum Android API is 24.
 
 ## Using Soul
 
 - Choose Soul as your default home when prompted. You can skip usage access. The initial order prioritizes phone, camera, Telegram and WhatsApp, followed by foreground time over 28 days when allowed. Manual changes persist between launches.
 - Tap the Soul Launcher app icon to open full-screen settings. Holding empty space also opens settings. The home activity requests portrait orientation. Pressing Home again on an already visible desktop keeps the current page without replaying its transition.
 - In **Grid & icons**, choose 3–6 columns, 4–10 rows, icon scale, app labels, a four-place dock, drag lock and reduced motion. Scale only changes artwork. Every application and folder takes one cell, including those saved by earlier versions. Drag lock prevents long-press editing on the desktop. Explicit selection and organization in settings remain available.
-- Hold an icon and release for options. Drop it on an empty cell to keep it there. The outline marks the exact footprint, including for widgets. Drag near another icon's edge to insert, or pause at its center to group. Hold a folder to rename or split it. Hold an app inside to move it out. Hold near a screen edge while dragging to turn pages. Multi-selection supports grouping, moving and alphabetical sorting.
+- Hold an icon and release for options. Drop it on an empty cell to keep it there. The outline marks the exact footprint, including for widgets. Drag near another icon's edge to insert, or pause at its center to group. Open a folder to see just its apps. Press Back or tap outside to dismiss it. Hold a folder to rename or split it. Hold an app inside to move it out. Hold near a screen edge while dragging to turn pages. Multi-selection supports grouping, moving and alphabetical sorting.
 - Widgets can span multiple cells. Hold a widget to show its controls. Drag the arc at the top end to resize it, or tap the circled × to remove it without leaving Home. The provider determines the allowed axes, minimum and maximum dimensions, and content. The launcher retains the same widget ID when moving or resizing it.
-- Swipe horizontally to turn pages. Direction can be reversed. At the boundary, a swipe only launches an assigned shortcut. Swipe up also requires an assignment. Choose **Gestures** to assign or clear an app. Down can do nothing, search, open notifications or quick settings, or split the two panels by starting side. A swipe never opens shortcut setup.
+- Swipe horizontally to turn pages. The pages share a single scrolling container and keep their icon views when you move away. Direction can be reversed. At the boundary, a swipe only launches an assigned shortcut. Swipe up also requires an assignment. Choose **Gestures** to assign or clear an app. Down can do nothing, search, open notifications or quick settings, or split the two panels by starting side. A swipe never opens shortcut setup.
 - On the main settings screen, undo the last compatible arrangement change. Undo expires if the set of apps or widget IDs changes. Removing a widget releases its ID and is not undoable.
 - Wallpaper and six color themes are available. The palette and Lucide icons come from [Soul Keyboard](https://github.com/sul404/Soul-Keyboard/tree/soul-keyboard-0.39). The icon license is under `app/src/main/assets/licenses`.
 
@@ -26,7 +26,7 @@ The application requests no INTERNET permission. Search ranks exact names, prefi
 | Activity lifecycle, HOME dispatch and recovery | Home |
 | Profile-aware discovery, removal checks, cached icons and search | AppCatalog, AppEntry, RemovalGuard, Artwork, AppPicker |
 | Packing, coordinates and pointer lookup | Layout, GridPlacement, GridMetrics, CellIndex |
-| Page layers, gestures and reversible edits | Board, BoardInput, DragEdit |
+| Page scrolling, gestures and reversible edits | Board, BoardInput, DragEdit |
 | Icons, folders and multi-selection | TileRenderer, TileActions |
 | Widget binding, size negotiation and provider views | WidgetController, WidgetHost |
 | Layout validation, backup and undo | WorkspaceCodec, WorkspaceStore |

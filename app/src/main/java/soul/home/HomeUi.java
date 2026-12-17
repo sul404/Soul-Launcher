@@ -122,6 +122,34 @@ final class HomeUi {
         }
     }
 
+    // A floating, content-sized folder. Android handles Back and outside taps.
+    void folder(String name, View grid, int width, int height) {
+        close();
+        Dialog dialog = new Dialog(home, android.R.style.Theme_Material_Dialog_NoActionBar);
+        sheet = dialog;
+        ScrollView body = new ScrollView(home);
+        int pad = home.d(12);
+        body.setPadding(pad, pad, pad, pad);
+        body.setBackground(box(bg, 28));
+        body.setClipToOutline(true);
+        body.setVerticalScrollBarEnabled(false);
+        body.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        body.addView(grid, new ScrollView.LayoutParams(-1, -2));
+        dialog.setContentView(body);
+        dialog.setTitle(name);
+        dialog.setCanceledOnTouchOutside(true);
+        dialog.setOnDismissListener(d -> {
+            if (sheet == dialog) sheet = null;
+        });
+        Window window = dialog.getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.setDimAmount(.3f);
+        window.setWindowAnimations(0);
+        window.setGravity(Gravity.CENTER);
+        window.setLayout(width + 2 * pad, Math.min(height + 2 * pad, home.desk.getHeight() * 4 / 5));
+        dialog.show();
+    }
+
     LinearLayout settingsPage(SettingsUi.Page page, String title, Runnable back) {
         home.settings.current = page;
         return openPanel(title, 1f, back, true);

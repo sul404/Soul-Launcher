@@ -3,6 +3,10 @@ package soul.home;
 import android.app.*;
 import android.appwidget.AppWidgetProviderInfo;
 import android.content.*;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
@@ -33,9 +37,101 @@ public final class HomeSmoke extends Instrumentation {
         float w=home.board.getWidth(),y=home.board.getHeight()*.5f;
         touch(MotionEvent.ACTION_DOWN,w*.76f,y);
         touch(MotionEvent.ACTION_MOVE,w*.45f,y);
-        check(home.board.offset<0,"No direct swipe tracking");
+        check(home.board.offset()<0,"No direct swipe tracking");
         touch(MotionEvent.ACTION_UP,w*.18f,y);
     }
+    private void swipeRight(){
+        float w=home.board.getWidth(),y=home.board.getHeight()*.5f;
+        touch(MotionEvent.ACTION_DOWN,w*.18f,y);
+        touch(MotionEvent.ACTION_MOVE,w*.55f,y);
+        touch(MotionEvent.ACTION_UP,w*.82f,y);
+    }
+
+    private void checkPaintedPage(int expected){
+        Board board=home.board;
+        check(home.page==expected && !board.busy() && board.offset()==0,
+                "Page did not settle at "+expected+", page="+home.page+" offset="+board.offset());
+        FrameLayout page=board.layers.get(expected);
+        check(page.getLeft()==board.strip.getScrollX() && page.getWidth()==board.getWidth(),
+                "The viewport and page bounds differ");
+        // Paint into a transparent surface. A non-null ImageView or a clickable
+        // accessibility node alone cannot establish that a single icon was drawn.
+        Bitmap frame=Bitmap.createBitmap(board.getWidth(),board.getHeight(),Bitmap.Config.ARGB_8888);
+        board.draw(new Canvas(frame));
+        int count=0;
+        for(Tile t:home.items)if(t.page==expected && !t.widget()){
+            View v=home.views.get(t);
+            int left=home.grid.left(t), top=home.grid.top(t);
+            check(v!=null && v.getParent()==page && v.isShown() && hasIcon(v), "Lost icon at "+t.x+","+t.y);
+            check(board.input.hit(left+home.grid.cw/2f,top+home.grid.ch/2f)==t,"Touch on a different page");
+            boolean painted=false;
+            for(int y=top;y<top+home.grid.ch&&!painted;y+=4)
+                for(int x=left;x<left+home.grid.cw;x+=4)
+                    if(Color.alpha(frame.getPixel(x,y))>16){painted=true;break;}
+            check(painted,"Transparent icon on page "+expected+" at "+t.x+","+t.y);
+            count++;
+        }
+        frame.recycle();
+        check(count>0,"Empty page "+expected);
+    }
+
+    private void exercisePager(SharedPreferences prefs){
+        Map<Tile,View> originals=new HashMap<>();
+        ui(()->{
+            check(home.pages>=4,"Not enough pages for three swipes");
+            check(Artwork.render(new ColorDrawable(Color.TRANSPARENT),48)==null,"Cached invisible icon");
+            check(Artwork.render(new ColorDrawable(Color.WHITE),48)!=null,"Discarded visible icon");
+            checkPaintedPage(0);
+            originals.putAll(home.views);
+        });
+        for(int i=1;i<=3;i++){
+            final int destination=i;
+            ui(this::swipeLeft);
+            SystemClock.sleep(500);
+            ui(()->checkPaintedPage(destination));
+        }
+        for(int i=2;i>=0;i--){
+            final int destination=i;
+            ui(this::swipeRight);
+            SystemClock.sleep(500);
+            ui(()->checkPaintedPage(destination));
+        }
+        ui(()->{
+            for(int n=0;n<3;n++){
+                swipeLeft();
+                check(home.board.settling(),"Transition did not start");
+                home.board.pageAnimator.setCurrentFraction(.65f);
+            }
+            check(home.page==3,"Interrupted gestures lost a page");
+            homeKey();
+            checkPaintedPage(0);
+            check(home.views.equals(originals),"A swipe replaced app views");
+            prefs.edit().putBoolean("mirror",true).apply();
+            home.refreshGrid();
+        });
+        ui(()->{
+            for(int n=1;n<=3;n++){
+                swipeRight();
+                home.board.pageAnimator.end();
+                checkPaintedPage(n);
+            }
+            homeKey();
+            checkPaintedPage(0);
+            prefs.edit().putBoolean("mirror",false).apply();
+            home.refreshGrid();
+        });
+    }
+
+    private void checkFolder(){
+        Dialog folder=home.ui.sheet;
+        check(folder!=null && folder.isShowing(),"Missing folder");
+        ViewGroup content=folder.findViewById(android.R.id.content);
+        check(content.getChildCount()==1 && content.getChildAt(0) instanceof ScrollView,"Unexpected folder header");
+        ViewGroup apps=(ViewGroup)((ScrollView)content.getChildAt(0)).getChildAt(0);
+        check(apps instanceof GridLayout && apps.getChildCount()==2,"Non-app controls inside folder");
+        for(int i=0;i<apps.getChildCount();i++)check(hasIcon(apps.getChildAt(i)),"Missing folder icon");
+    }
+
     private void beginMove(Tile tile){
         float x=home.grid.left(tile)+home.grid.width(tile)*.5f;
         float y=home.grid.top(tile)+home.grid.height(tile)*.5f;
@@ -69,7 +165,7 @@ public final class HomeSmoke extends Instrumentation {
         touch(MotionEvent.ACTION_CANCEL,x,y);
         prefs.edit().putBoolean("lockDrag",false).putBoolean("reduceMotion",true).apply();home.grid.dimensions();
         home.board.settle(1);
-        check(!home.board.settling&&home.page==1,"Reduce motion still running animator");
+        check(!home.board.settling()&&home.page==1,"Reduce motion still running animator");
         homeKey();
         prefs.edit().putBoolean("reduceMotion",false).apply();home.grid.dimensions();
     }
@@ -201,24 +297,25 @@ public final class HomeSmoke extends Instrumentation {
                         ==android.content.pm.PackageManager.PERMISSION_DENIED,"Internet permission present");
                 // Keep distinct, inactive-profile tiles across real package-change callbacks.
                 // Duplicating a live activity is invalid and reconcile removes it on reload.
-                while(home.items.size()<68){
+                while(home.items.size()<188){
                     home.items.add(new Tile("-9|sample.test/.App"+home.items.size()));
                 }
                 home.render(false);
             });
+            exercisePager(prefs);
             ui(()->{
                 check(home.pages>=2,"Overflow pages");
                 swipeLeft();
                 check(home.page==1,"Release failed: "+home.page+"/"+home.pages+" sheet="+(home.ui.sheet!=null));
                 var animation = home.board.pageAnimator;
                 check(animation != null, "Expected the page to be settling");
-                float position = home.board.offset;
+                float position = home.board.offset();
                 home.onNewIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
-                check(home.board.pageAnimator == animation && home.board.offset == position,
+                check(home.board.pageAnimator == animation && home.board.offset() == position,
                         "HOME interrupted an in-progress page animation");
                 float x = home.board.getWidth() / 2f, y = home.board.getHeight() / 2f;
                 touch(MotionEvent.ACTION_DOWN, x, y);
-                check(home.board.offset == position, "Repeating a swipe snapped the page");
+                check(home.board.offset() == position, "Repeating a swipe snapped the page");
                 touch(MotionEvent.ACTION_UP, x, y);
             });
             SystemClock.sleep(480);
@@ -226,11 +323,11 @@ public final class HomeSmoke extends Instrumentation {
                 check(home.page==1,"After settle: "+home.page+"/"+home.pages+" items="+home.items.size());
                 FrameLayout visible=home.board.layers.get(1);
                 View first=visible.getChildAt(0);
-                int transition=home.board.transition;
+                int position=home.board.strip.getScrollX();
                 for(int press=0;press<3;press++)
                     home.onNewIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
                 check(home.page==1&&home.board.layers.get(1)==visible&&visible.getChildAt(0)==first
-                        &&home.board.transition==transition&&!home.board.settling,"Repeated HOME redrew or moved page");
+                        &&home.board.strip.getScrollX()==position&&!home.board.settling(),"Repeated HOME redrew or moved page");
                 home.page=home.pages-1;home.render(false);
                 swipeLeft();
                 check(home.ui.sheet==null,"Unassigned left swipe opened a picker");
@@ -256,15 +353,12 @@ public final class HomeSmoke extends Instrumentation {
             SystemClock.sleep(300);
             ui(()->{
                 checkHome();
-                // Simulate stale rendering state after interrupted window transitions.
-                FrameLayout displaced=home.board.layers.get(0);
-                displaced.setTranslationX(home.board.getWidth());displaced.setAlpha(0f);
-                for(View v:home.views.values())v.setVisibility(View.INVISIBLE);
-                home.repairHome(false);checkHome();
-                // A missing/detached page must be rebuilt without waiting for package discovery.
-                home.board.removeView(home.board.layers.get(0));
-                home.repairHome(false);checkHome();
-                home.repairHome(true);checkHome();
+                // A structural reflow can reattach a page without replacing its app views.
+                FrameLayout existing=home.board.layers.get(0);
+                home.board.strip.removeView(existing);
+                home.reflow(false,false);
+                check(home.board.layers.get(0)==existing && existing.getParent()==home.board.strip,"Page reattach");
+                checkHome();
                 FrameLayout visible=home.board.layers.get(0);
                 int n=home.items.size();
                 home.catalog.loading=true;
@@ -350,7 +444,23 @@ public final class HomeSmoke extends Instrumentation {
                 check(group.group(),"Group creation");home.actions.folder(group);
             });
             ui(()->{
-                home.ui.close();split(home.items,home.items.get(0));
+                checkFolder();
+                home.ui.sheet.onBackPressed();
+            });
+            ui(()->{
+                check(home.ui.sheet==null,"Back did not dismiss the folder");
+                home.actions.folder(home.items.get(0));
+            });
+            ui(()->{
+                checkFolder();
+                long now=SystemClock.uptimeMillis();
+                MotionEvent outside=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,-200,-200,0);
+                home.ui.sheet.dispatchTouchEvent(outside);
+                outside.recycle();
+            });
+            ui(()->{
+                check(home.ui.sheet==null,"Outside tap did not dismiss the folder");
+                split(home.items,home.items.get(0));
                 prefs.edit().putBoolean("dock",true).apply();seedDock(home.items);home.refreshGrid();
                 check(home.dockItems.size()==4,"Pin favorites");
                 for(Tile pin:home.dockItems)check(pin.page==DOCK,"Dock duplicates");
@@ -387,7 +497,7 @@ public final class HomeSmoke extends Instrumentation {
                 check(tile.w == 2 && home.views.get(tile) == widget, "Direct resize did not keep the live host");
                 home.returnToHome(true);
                 check(home.board.widgetEditor.isShowing() && widget.getVisibility()==View.VISIBLE, "HOME hid resized widget");
-                widget.setVisibility(View.INVISIBLE);home.repairHome(false);
+                widget.setVisibility(View.INVISIBLE);home.board.refreshWidgets();
                 check(widget.getVisibility()==View.VISIBLE&&widget.getChildAt(0)==child,"Hidden widget did not recover");
             });
             ui(()->{
@@ -414,7 +524,7 @@ public final class HomeSmoke extends Instrumentation {
                 homeKey();
                 home.finish();
             });
-            result.putString("stream","SOUL_SMOKE_OK  Cold restore, portrait, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, exact empty cells, cross-page release, reload, cancel, undo, reduced motion, drag lock, groups, dock, inline widget resize and removal, widget identity and snapshot recovery\n");
+            result.putString("stream","SOUL_SMOKE_OK  Cold restore, portrait, three swipes each way, interrupted swipes, painted icons, mirrored pages, headerless folder Back/outside, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, exact empty cells, cross-page release, reload, cancel, undo, reduced motion, drag lock, groups, dock, inline widget resize and removal, widget identity and snapshot recovery\n");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable ex){
             result.putString("stream","SOUL_SMOKE_FAILED  "+android.util.Log.getStackTraceString(ex));

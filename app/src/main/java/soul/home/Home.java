@@ -135,7 +135,7 @@ public final class Home extends Activity {
             board.cancelDrag();
             board.widgetEditor.dismiss();
             grid.dimensions();
-            render(false);
+            reflow(false, false);
             widgets.resumePending();
         });
         store.restore();
@@ -246,7 +246,7 @@ public final class Home extends Activity {
     @Override protected void onResume() {
         super.onResume();
         returningFromBackground = false;
-        if (!board.busy()) repairHome(false);
+        if (!board.busy()) board.refreshWidgets();
         widgets.resumePending();
         if (active && !catalog.loading && (catalog.dirty || !catalog.loaded)) catalog.reload(false);
     }
@@ -255,7 +255,6 @@ public final class Home extends Activity {
         super.onWindowFocusChanged(focused);
         if (board == null || isDestroyed()) return;
         if (focused && active && ui.sheet == null) {
-            if (!board.busy()) repairHome(false);
             if (!catalog.loading && (catalog.dirty || !catalog.loaded) && personalUnlocked()) catalog.reload(false);
         }
     }
@@ -278,7 +277,6 @@ public final class Home extends Activity {
         catalog.epoch++;
         ui.close();
         board.cancelPageAnimation();
-        board.removeCallbacks(board.warm);
         artwork.close();
         catalog.worker.shutdownNow();
         handler.removeCallbacksAndMessages(null);
@@ -301,7 +299,6 @@ public final class Home extends Activity {
             board.widgetEditor.dismiss();
             ui.close();
             if (actions.selecting) actions.endSelection();
-            repairHome(false);
             settings.settings();
         } else {
             returnToHome(false);
@@ -315,8 +312,7 @@ public final class Home extends Activity {
         board.cancelDrag();
         board.widgetEditor.dismiss();
         if (actions.selecting) actions.endSelection();
-        page = 0;
-        repairHome(false);
+        if (page != 0) board.jumpTo(0);
     }
 
     static boolean wantsSettings(Intent intent) {
@@ -324,35 +320,6 @@ public final class Home extends Activity {
         ComponentName component = intent.getComponent();
         return intent.hasCategory(Intent.CATEGORY_LAUNCHER)
                 || (component != null && "soul.home.SettingsEntry".equals(component.getClassName()));
-    }
-
-    void repairHome(boolean rebuild) {
-        if (board == null || isDestroyed()) return;
-        if (board.busy() || board.offset != 0) board.cancelDrag();
-        if (desk.getScaleX() != 1f || desk.getScaleY() != 1f || desk.getAlpha() != 1f || desk.getVisibility() != View.VISIBLE) {
-            desk.animate().setListener(null).withEndAction(null).cancel();
-            desk.setScaleX(1f);
-            desk.setScaleY(1f);
-            desk.setAlpha(1f);
-            desk.setVisibility(View.VISIBLE);
-        }
-        if (board.getVisibility() != View.VISIBLE || board.getAlpha() != 1f) {
-            board.setVisibility(View.VISIBLE);
-            board.setAlpha(1f);
-        }
-        // The layout listener renders after the window receives its bounds.
-        if (board.getWidth() < 1 || board.getHeight() < 1) return;
-        if (grid.cw <= 0) grid.dimensions();
-        if (rebuild || !board.hasCurrentPage()) {
-            reflow(false, rebuild);
-            return;
-        }
-        if (!board.isResting()) {
-            board.settled();
-            board.snapCurrentTiles();
-            updateDots();
-            board.invalidate();
-        } else board.refreshWidgets();
     }
 
     boolean personalUnlocked() {
@@ -371,7 +338,7 @@ public final class Home extends Activity {
             catalog.dirty = true;
             catalog.failures = 0;
             if (active && !isDestroyed()) {
-                repairHome(false);
+                if (!board.busy()) board.refreshWidgets();
                 widgets.resumePending();
                 catalog.reload(false);
             }
@@ -384,8 +351,7 @@ public final class Home extends Activity {
         else if (actions.selecting) actions.endSelection();
         else if (page != 0) {
             board.cancelDrag();
-            page = 0;
-            repairHome(false);
+            board.jumpTo(0);
         }
     }
 
@@ -422,7 +388,6 @@ public final class Home extends Activity {
         dockItems.clear();
         for (Tile t : items) if (t.page == DOCK) dockItems.add(t);
         board.populate(animate, refreshContent);
-        updateDots();
     }
 
     int lastDotMark = -1, lastDotPages = -1, lastDotColor;

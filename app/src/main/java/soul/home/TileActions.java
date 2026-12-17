@@ -68,13 +68,14 @@ final class TileActions {
     }
 
     void folder(Tile group) {
-        LinearLayout l = home.ui.sheet(title(group), Math.min(.78f, .21f+.145f * ((group.apps.size() + 2) / 3)), null);
+        int columns = Math.min(3, group.apps.size());
+        if (columns < 2) return;
         GridLayout grid = new GridLayout(home);
-        grid.setColumnCount(3);
-        l.addView(grid, -1, -2);
-        int w = (Math.min(home.d(520), home.root.getWidth()) - home.d(36)) / 3;
+        grid.setColumnCount(columns);
+        int w = Math.max(1, Math.min(home.d(100), (home.desk.getWidth() - home.d(64)) / columns));
+        int h = Math.min(home.d(98), w);
         for (String id : new ArrayList<>(group.apps)) {
-            View v = home.tiles.appView(new Tile(id), w, home.d(98));
+            View v = home.tiles.appView(new Tile(id), w, h);
             v.setOnLongClickListener(a -> {
                 if (home.grid.locked) {
                     lockNotice();
@@ -88,8 +89,10 @@ final class TileActions {
                 home.render(true);
                 return true;
             });
-            grid.addView(v, w, home.d(98));
+            grid.addView(v, w, h);
         }
+        int rows = (group.apps.size() + columns - 1) / columns;
+        home.ui.folder(title(group), grid, w * columns, h * rows);
     }
 
     void startSelection(Tile t) {

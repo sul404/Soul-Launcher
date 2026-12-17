@@ -91,7 +91,7 @@ final class AppPicker {
                 TextView name = (TextView) r.getChildAt(1);
                 im.clearColorFilter();
                 if (e != null) {
-                    home.artwork.load(im, e, false);
+                    home.artwork.load(im, e);
                     name.setText(e.name);
                 }
                 else {

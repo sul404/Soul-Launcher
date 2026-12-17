@@ -21,12 +21,12 @@ final class TileRenderer {
         this.home = home;
     }
 
-    ImageView appIcon(String id, boolean large) {
+    ImageView appIcon(String id) {
         ImageView im = new ImageView(home);
         im.setScaleType(ImageView.ScaleType.FIT_CENTER);
         AppEntry e = home.apps.get(id);
         if (e != null && e.pkg.equals(home.getPackageName())) im.setImageResource(R.drawable.soul_mark);
-        else home.artwork.load(im, e, large);
+        else home.artwork.load(im, e);
         return im;
     }
 
@@ -45,7 +45,7 @@ final class TileRenderer {
             preview.setPadding(pad, pad, pad, pad);
             preview.setBackground(home.ui.box(alpha(home.ui.key, 226), Math.max(10, (int)(size / home.density*.30f))));
             for (int i = 0; i<Math.min(4, t.apps.size()); i++) {
-                ImageView im = appIcon(t.apps.get(i), size > home.d(125));
+                ImageView im = appIcon(t.apps.get(i));
                 im.setPadding(home.d(1), home.d(1), home.d(1), home.d(1));
                 preview.addView(im, edge, edge);
             }
@@ -55,7 +55,7 @@ final class TileRenderer {
         } else {
             String id = t.apps.get(0);
             AppEntry e = home.apps.get(id);
-            ImageView im = appIcon(id, size > home.d(52));
+            ImageView im = appIcon(id);
             content.addView(im, size, size);
             title = e == null ? home.tr("متوقف", "Paused") : e.name;
             content.setContentDescription(title);

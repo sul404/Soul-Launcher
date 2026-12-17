@@ -19,7 +19,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import soul.home.Layout.Tile;
@@ -28,7 +27,8 @@ import static soul.home.Home.alpha;
 import static soul.home.Layout.DOCK;
 import static soul.home.Layout.MAX_PINS;
 
-/** The resident page layers, tile placement and settling animation. */
+/** Pages are laid out once side by side. A swipe scrolls their common parent.
+ * The dock, edit controls and drag preview stay in screen coordinates. */
 final class Board extends FrameLayout {
     private static final PathInterpolator PAGE_EASING = new PathInterpolator(.22f, .64f, .32f, 1f);
     static final PathInterpolator TILE_EASING = new PathInterpolator(.2f, .55f, .35f, 1f);
@@ -38,28 +38,19 @@ final class Board extends FrameLayout {
     final Home home;
     final BoardInput input;
     final WidgetEditor widgetEditor;
-    final HashMap<Integer, FrameLayout> layers = new HashMap<>();
-    final HashMap<Tile, View> tiles = new HashMap<>();
+    final FrameLayout strip;
+    final ArrayList<FrameLayout> layers = new ArrayList<>();
     final HashMap<Tile, Boolean> tileDock = new HashMap<>();
     final HashMap<Tile, Boolean> tileSelection = new HashMap<>();
     View rail;
     int railColor;
     ValueAnimator pageAnimator;
-    final Runnable warm = this::warmNeighbours;
-
-    private void warmNeighbours() {
-        if (busy() || !home.active || home.items.isEmpty()) return;
-        prepare(home.page + 1);
-        prepare(home.page - 1);
-    }
-
-    float offset;
-    int transition;
-    boolean settling;
 
     Board(Home owner) {
         super(owner);
         home = owner;
+        strip = new FrameLayout(home);
+        addView(strip, new LayoutParams(-1, -1));
         input = new BoardInput(this, owner);
         widgetEditor = new WidgetEditor(this, owner);
         setClickable(true);
@@ -71,7 +62,7 @@ final class Board extends FrameLayout {
         super.onDraw(canvas);
         int slot = input.vacant;
         Tile held = input.held;
-        if (slot < 0 || held == null || settling) return;
+        if (slot < 0 || held == null || settling()) return;
         GridMetrics g = home.grid;
         int w = Math.min(g.cols, held.w) * g.cw, h = Math.min(g.rows, held.h) * g.ch;
         int left = g.gridLeft + slot % g.cols * g.cw;
@@ -100,40 +91,38 @@ final class Board extends FrameLayout {
     }
 
     boolean busy() {
-        return input.busy() || settling;
+        return input.busy() || settling();
     }
 
     int direction() {
         return home.grid.mirror ? -1 : 1;
     }
 
-    void scheduleWarm() {
-        removeCallbacks(warm);
-        postOnAnimation(warm);
+    boolean settling() {
+        return pageAnimator != null;
+    }
+
+    private int origin(int page) {
+        return page * direction() * getWidth();
+    }
+
+    int offset() {
+        return origin(home.page) - strip.getScrollX();
     }
 
     void cancelPageAnimation() {
-        transition++;
         ValueAnimator old = pageAnimator;
         pageAnimator = null;
-        if (old != null) {
-            old.removeAllListeners();
-            old.removeAllUpdateListeners();
-            old.cancel();
-        }
-        settling = false;
-        offset = 0;
+        if (old != null) old.cancel();
     }
 
-    float pausePageAnimation() {
-        float position = offset;
+    int pausePageAnimation() {
         cancelPageAnimation();
-        offset = position;
-        return position;
+        return offset();
     }
 
     void dropTile(Tile t) {
-        View v = tiles.remove(t);
+        View v = home.views.remove(t);
         tileDock.remove(t);
         tileSelection.remove(t);
         if (v == null) return;
@@ -141,32 +130,20 @@ final class Board extends FrameLayout {
         if (v.getParent() instanceof ViewGroup)((ViewGroup) v.getParent()).removeView(v);
     }
 
-    void prune() {
-        // Remove only off-window layers/tiles; widget host instances remain
-        // cached and are reattached when their page becomes visible again.
+    // Only a layout edit or catalog change may remove an app or page.
+    private void syncPages() {
         Set<Tile> live = new HashSet<>(home.items);
-        for (Tile t : new ArrayList<>(tiles.keySet()))
-            if (!live.contains(t) || (t.page == DOCK ? !home.grid.dockEnabled : !layers.containsKey(t.page))) dropTile(t);
-        for (int n : new ArrayList<>(layers.keySet())) {
-            if (n >= 0 && n < home.pages && Math.abs(n - home.page) <= 1) continue;
-            FrameLayout old = layers.remove(n);
-            for (Tile t : new ArrayList<>(tiles.keySet())) if (tiles.get(t).getParent() == old) dropTile(t);
-            if (old.getParent() == this) removeView(old);
+        for (Tile t : new ArrayList<>(home.views.keySet())) if (!live.contains(t)) dropTile(t);
+        while (layers.size() > home.pages) strip.removeView(layers.remove(layers.size() - 1));
+        while (layers.size() < home.pages) layers.add(new FrameLayout(home));
+        for (int i = 0; i < layers.size(); i++) {
+            FrameLayout page = layers.get(i);
+            int x = origin(i);
+            LayoutParams lp = (LayoutParams) page.getLayoutParams();
+            if (page.getParent() != strip) strip.addView(page, home.at(getWidth(), -1, x, 0));
+            else if (lp.leftMargin != x || lp.width != getWidth())
+                page.setLayoutParams(home.at(getWidth(), -1, x, 0));
         }
-    }
-
-    FrameLayout ensureLayer(int index) {
-        FrameLayout layer = layers.get(index);
-        if (layer != null && layer.getParent() == this) return layer;
-        if (layer != null) {
-            for (Tile t : new ArrayList<>(tiles.keySet())) if (tiles.get(t).getParent() == layer) dropTile(t);
-        }
-        layer = new FrameLayout(home);
-        layers.put(index, layer);
-        addView(layer, 0, new LayoutParams(-1, -1));
-        layer.setTranslationX((index - home.page) * direction() * getWidth() + offset);
-        layer.setImportantForAccessibility(index == home.page ? IMPORTANT_FOR_ACCESSIBILITY_AUTO : IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        return layer;
     }
 
     void layoutRail() {
@@ -181,7 +158,7 @@ final class Board extends FrameLayout {
             rail = new View(home);
             railColor = color;
             rail.setBackground(home.ui.box(color, 26));
-            addView(rail, home.at(rw, home.grid.dockHeight, rx, home.grid.dockTop));
+            addView(rail, 1, home.at(rw, home.grid.dockHeight, rx, home.grid.dockTop));
         } else {
             LayoutParams p = (LayoutParams) rail.getLayoutParams();
             if (p.width != rw || p.height != home.grid.dockHeight || p.leftMargin != rx || p.topMargin != home.grid.dockTop)
@@ -191,34 +168,16 @@ final class Board extends FrameLayout {
                 rail.setBackground(home.ui.box(color, 26));
             }
         }
-        // Always behind pinned icons, above the translating page layers.
-        int count = 0;
-        for (int i = 0; i < getChildCount(); i++) if (layers.containsValue(getChildAt(i))) count++;
-        if (indexOfChild(rail) != count) {
-            removeView(rail);
-            addView(rail, count, home.at(rw, home.grid.dockHeight, (getWidth() - rw) / 2, home.grid.dockTop));
-        }
     }
 
     void populate(boolean animate, boolean refreshContent) {
-        removeCallbacks(warm);
         cancelPageAnimation();
-        ensureLayer(home.page);
-        // Keep a warmed neighbour if present, without recreating all the
-        // icons on each slot change or forcing a provider to rebind.
-        prune();
+        syncPages();
         layoutRail();
-        for (Tile t : home.items) {
-            FrameLayout parent = t.page == DOCK ? (home.grid.dockEnabled ? this : null) : layers.get(t.page);
-            if (parent != null) placeTile(parent, t, animate, refreshContent);
-        }
-        resetLayers();
-        refreshCurrent();
-        widgetEditor.sync();
-        if (!input.dragging) {
-            refreshWidgets();
-            scheduleWarm();
-        }
+        for (Tile t : home.items)
+            placeTile(t.page == DOCK ? this : layers.get(t.page), t, animate, refreshContent);
+        selectPage(home.page);
+        alignPage();
     }
 
     View makeTile(Tile t, int w, int h) {
@@ -248,7 +207,7 @@ final class Board extends FrameLayout {
     }
 
     void refreshApps(Set<String> changed) {
-        for (Tile t : new ArrayList<>(tiles.keySet())) {
+        for (Tile t : new ArrayList<>(home.views.keySet())) {
             if (t.widget() || Collections.disjoint(t.apps, changed)) continue;
             refreshTile(t);
         }
@@ -257,14 +216,12 @@ final class Board extends FrameLayout {
 
     void refreshTile(Tile t) {
         FrameLayout parent = t.page == DOCK ? this : layers.get(t.page);
-        if (parent == null) return;
         placeTile(parent, t, false, true);
-        if (home.here(t)) home.views.put(t, tiles.get(t));
     }
 
     void placeTile(FrameLayout parent, Tile t, boolean animate, boolean refreshContent) {
         int w = Math.max(1, home.grid.width(t)), h = Math.max(1, home.grid.height(t)), x = home.grid.left(t), y = home.grid.top(t);
-        View v = tiles.get(t);
+        View v = home.views.get(t);
         boolean dock = t.page == DOCK;
         boolean sameParent = v != null && v.getParent() == parent;
         boolean previouslyVisible = sameParent && v.getWidth() > 0 && v.getHeight() > 0;
@@ -280,7 +237,7 @@ final class Board extends FrameLayout {
         if (recreate) {
             dropTile(t);
             v = makeTile(t, w, h);
-            tiles.put(t, v);
+            home.views.put(t, v);
             tileDock.put(t, dock);
             tileSelection.put(t, home.actions.selecting);
             if (v.getParent() instanceof ViewGroup)((ViewGroup) v.getParent()).removeView(v);
@@ -337,32 +294,23 @@ final class Board extends FrameLayout {
 
     void refreshWidgets() {
         if (input.dragging || !home.active) return;
-        for (Tile t : new ArrayList<>(tiles.keySet())) {
+        for (Tile t : new ArrayList<>(home.views.keySet())) {
             if (!t.widget() || !home.here(t)) continue;
-            View tile = tiles.get(t);
+            View tile = home.views.get(t);
             // An unavailable provider can recover after unlock without deleting
             // the saved placement or allocating a different widget ID.
             if (!home.widgets.hosts.containsKey(t.widget) && home.widgets.widgetInfo(t.widget) != null) {
                 if (tile != null && tile.getParent() instanceof FrameLayout)
                     placeTile((FrameLayout) tile.getParent(), t, false, true);
             }
-            home.views.put(t, tiles.get(t));
             AppWidgetHostView v = home.widgets.hosts.get(t.widget);
             if (v instanceof WidgetHost.FullView) {
-                restoreWidgetSurface(t, tiles.get(t));
+                restoreWidgetSurface(t, home.views.get(t));
                 WidgetHost.FullView surface = (WidgetHost.FullView) v;
                 surface.sendSize(home.grid.width(t), home.grid.height(t));
                 surface.recoverContent();
             }
         }
-    }
-
-    void prepare(int index) {
-        if (index < 0 || index >= home.pages) return;
-        FrameLayout present = layers.get(index);
-        if (present != null && present.getParent() == this) return;
-        FrameLayout layer = ensureLayer(index);
-        for (Tile t : home.items) if (t.page == index) placeTile(layer, t, false, false);
     }
 
     void resetTile(View v) {
@@ -375,127 +323,75 @@ final class Board extends FrameLayout {
         v.setVisibility(VISIBLE);
     }
 
-    boolean hasCurrentPage() {
-        FrameLayout current = layers.get(home.page);
-        if (current == null || current.getParent() != this) return false;
-        int expected = 0;
-        for (Tile t : home.items) if (home.here(t)) {
-            View v = tiles.get(t);
-            if (v == null || v.getParent() != (t.page == DOCK ? this : current)) return false;
-            if (t.widget()) {
-                AppWidgetHostView widget = home.widgets.hosts.get(t.widget);
-                if (widget != null && widget != v && widget.getParent() != v) return false;
-            }
-            if (t.page != DOCK) expected++;
-        }
-        return current.getChildCount() == expected;
-    }
-
-    boolean isResting() {
-        if (!hasCurrentPage()) return false;
-        FrameLayout current = layers.get(home.page);
-        if (current.getTranslationX() != 0 || current.getTranslationY() != 0 || current.getAlpha() != 1f
-                || current.getVisibility() != VISIBLE || current.getScaleX() != 1f || current.getScaleY() != 1f) return false;
-        for (Map.Entry<Tile, View> entry : tiles.entrySet()) if (home.here(entry.getKey())) {
-            View v = entry.getValue();
-            if (home.views.get(entry.getKey()) != v || v.getVisibility() != VISIBLE || v.getAlpha() != 1f) return false;
-            if (v.getScaleX() == 0 || v.getScaleY() == 0) return false;
-            if (entry.getKey().widget() && (v.getTranslationX() != 0 || v.getTranslationY() != 0)) return false;
-        }
-        return true;
-    }
-
     void snapCurrentTiles() {
-        for (Map.Entry<Tile, View> e : tiles.entrySet()) if (home.here(e.getKey())) resetTile(e.getValue());
+        for (Tile t : home.items) if (home.here(t)) resetTile(home.views.get(t));
     }
 
-    void refreshCurrent() {
-        home.views.clear();
-        for (Map.Entry<Tile, View> e : tiles.entrySet()) if (home.here(e.getKey())) home.views.put(e.getKey(), e.getValue());
-        input.cells.rebuild(home.views.keySet(), home.grid.cols, home.grid.rows);
-    }
-
-    void positionLayers(float shift) {
-        int w = getWidth(), dir = direction();
-        for (Map.Entry<Integer, FrameLayout> e : layers.entrySet()) {
-            FrameLayout f = e.getValue();
-            int n = e.getKey();
-            f.setTranslationX((n - home.page) * dir * w + shift);
+    private void selectPage(int page) {
+        if (home.page != page) widgetEditor.dismiss();
+        home.page = page;
+        for (int i = 0; i < layers.size(); i++) {
+            layers.get(i).setImportantForAccessibility(i == page ? IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                    : IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         }
+        input.cells.rebuild(home.items, home.grid.cols, home.grid.rows, page);
+        home.updateDots();
     }
 
-    private void resetLayers() {
-        positionLayers(0);
-        for (Map.Entry<Integer, FrameLayout> entry : layers.entrySet()) {
-            FrameLayout f = entry.getValue();
-            int n = entry.getKey();
-            f.setTranslationY(0);
-            f.setScaleX(1f);
-            f.setScaleY(1f);
-            f.setAlpha(1f);
-            f.setVisibility(VISIBLE);
-            f.setImportantForAccessibility(n == home.page ? IMPORTANT_FOR_ACCESSIBILITY_AUTO : IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        }
+    private void alignPage() {
+        strip.scrollTo(origin(home.page), 0);
+        widgetEditor.sync();
+        if (!input.dragging) refreshWidgets();
+    }
+
+    void jumpTo(int page) {
+        cancelPageAnimation();
+        selectPage(page);
+        alignPage();
     }
 
     void follow(float dx) {
-        int dir = direction();
-        int next = home.page + (dx < 0 ? dir : -dir);
-        prepare(next);
-        float bounded = Math.max(-getWidth(), Math.min(getWidth(), dx));
-        offset = (next < 0 || next >= home.pages) ? bounded * .16f : bounded;
-        positionLayers(offset);
+        int next = home.page + (dx < 0 ? direction() : -direction());
+        float travel = Math.max(-getWidth(), Math.min(getWidth(), dx));
+        if (next < 0 || next >= home.pages) travel *= .16f;
+        strip.scrollTo(origin(home.page) - Math.round(travel), 0);
     }
 
     void settled() {
         cancelPageAnimation();
-        prepare(home.page);
-        prune();
-        resetLayers();
-        refreshCurrent();
-        widgetEditor.sync();
-        refreshWidgets();
-        scheduleWarm();
+        alignPage();
         flush();
     }
 
     void settle(int change) {
-        if (layers.isEmpty() || (change == 0 && offset == 0)) return;
-        int destination = Math.max(0, Math.min(home.page + change, home.pages - 1));
-        int previous = home.page;
-        if (destination != previous) widgetEditor.dismiss();
-        prepare(destination);
-        // Convert the current physical offset to the destination's coordinate
-        // space. One animator keeps both page layers on the same frame.
-        float initial = offset + (destination - previous) * direction() * getWidth();
+        if (layers.isEmpty()) return;
         cancelPageAnimation();
-        home.page = destination;
-        offset = initial;
-        if (previous != home.page) home.updateDots();
-        if (home.grid.reduceMotion || Math.abs(initial) < 1 || getWidth() < 1) {
-            settled();
+        int previous = home.page;
+        int destination = Math.max(0, Math.min(previous + change, home.pages - 1));
+        if (destination != previous) selectPage(destination);
+        int start = strip.getScrollX(), end = origin(destination);
+        if (start == end || home.grid.reduceMotion || getWidth() < 1) {
+            alignPage();
+            flush();
             return;
         }
-        settling = true;
-        int token = ++transition;
-        pageAnimator = ValueAnimator.ofFloat(initial, 0f);
-        float distance = Math.min(1f, Math.abs(initial) / getWidth());
-        int base = destination == previous ? 190 : 255;
-        pageAnimator.setDuration(base + Math.round(distance * 145));
-        pageAnimator.setInterpolator(PAGE_EASING);
-        pageAnimator.addUpdateListener(a -> {
-            if (token == transition) {
-                offset = (float) a.getAnimatedValue();
-                positionLayers(offset);
-            }
+        ValueAnimator motion = ValueAnimator.ofInt(start, end);
+        pageAnimator = motion;
+        float distance = Math.min(1f, Math.abs(start - end) / (float) getWidth());
+        motion.setDuration((destination == previous ? 190 : 255) + Math.round(distance * 145));
+        motion.setInterpolator(PAGE_EASING);
+        motion.addUpdateListener(a -> {
+            if (pageAnimator == a) strip.scrollTo((int) a.getAnimatedValue(), 0);
         });
-        pageAnimator.addListener(new AnimatorListenerAdapter() {
+        motion.addListener(new AnimatorListenerAdapter() {
             @Override public void onAnimationEnd(Animator a) {
-                if (token == transition) settled();
+                if (pageAnimator != a) return;
+                pageAnimator = null;
+                alignPage();
+                flush();
             }
         });
-        positionLayers(initial);
-        pageAnimator.start();
+        motion.start();
     }
 
     void flush() {

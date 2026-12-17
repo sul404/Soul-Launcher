@@ -1,6 +1,8 @@
 package soul.home;
 
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.util.LruCache;
@@ -8,120 +10,151 @@ import android.widget.ImageView;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Main-thread cache with independent requests per component, profile and resolution. */
+/** One rendered icon per component and user. Each ImageView owns its drawable. */
 final class Artwork {
-    private final Handler ui;
-    private final ExecutorService worker = Executors.newFixedThreadPool(2);
-    private final LruCache<String, Drawable.ConstantState> cache = new LruCache<>(144);
-    private final Set<String> stale = new HashSet<>();
-    private final Map<String, Request> waiting = new HashMap<>();
+    private static final class Icon {
+        final Bitmap pixels;
+        boolean refresh;
+
+        Icon(Bitmap pixels, boolean provisional) {
+            this.pixels = pixels;
+            refresh = provisional;
+        }
+    }
+
     private static final class Request {
-        final List<WeakReference<ImageView>> targets = new ArrayList<>();
+        final ArrayList<WeakReference<ImageView>> targets = new ArrayList<>();
         final boolean provisional;
         volatile boolean cancelled;
+
         Request(boolean provisional) {
             this.provisional = provisional;
         }
     }
 
+    private final Handler ui;
+    private final ExecutorService worker = Executors.newFixedThreadPool(2);
+    private final Map<String, Request> waiting = new HashMap<>();
+    private final LruCache<String, Icon> cache = new LruCache<String, Icon>(16 * 1024 * 1024) {
+        @Override protected int sizeOf(String key, Icon icon) {
+            return icon.pixels.getAllocationByteCount();
+        }
+    };
+
     Artwork(Handler ui) {
         this.ui = ui;
     }
 
-    private void cancel(String key) {
-        Request old = waiting.remove(key);
-        if (old != null) old.cancelled = true;
-    }
-
     void invalidate(String id) {
-        for (String key : new String[]{id + "#normal", id + "#large"}) {
-            cancel(key);
-            if (cache.get(key) != null) stale.add(key);
-        }
+        Request request = waiting.remove(id);
+        if (request != null) request.cancelled = true;
+        Icon icon = cache.get(id);
+        if (icon != null) icon.refresh = true;
     }
 
     void remove(String id) {
-        for (String key : new String[]{id + "#normal", id + "#large"}) {
-            cancel(key);
-            cache.remove(key);
-            stale.remove(key);
-        }
+        invalidate(id);
+        cache.remove(id);
     }
 
     void close() {
-        for (Request r : waiting.values()) r.cancelled = true;
+        for (Request request : waiting.values()) request.cancelled = true;
         waiting.clear();
-        stale.clear();
         cache.evictAll();
         worker.shutdownNow();
     }
 
-    void load(ImageView into, AppEntry entry, boolean high) {
-        PackageManager pm = into.getContext().getApplicationContext().getPackageManager();
+    void load(ImageView view, AppEntry entry) {
+        PackageManager pm = view.getContext().getApplicationContext().getPackageManager();
         if (entry == null) {
-            into.setTag(null);
-            into.setImageDrawable(pm.getDefaultActivityIcon());
+            view.setTag(null);
+            view.setImageDrawable(pm.getDefaultActivityIcon());
             return;
         }
-        String key = entry.id + (high ? "#large" : "#normal");
-        boolean same = key.equals(into.getTag()) && into.getDrawable() != null;
-        into.setTag(key);
-        Drawable.ConstantState known = cache.get(key);
+        String id = entry.id;
+        boolean same = id.equals(view.getTag()) && view.getDrawable() != null;
+        view.setTag(id);
+        Icon known = cache.get(id);
         if (known != null) {
-            into.setImageDrawable(known.newDrawable(into.getResources()));
-            if (!stale.contains(key)) return;
-        } else if (!same) {
-            Drawable.ConstantState other = cache.get(entry.id + (high ? "#normal" : "#large"));
-            into.setImageDrawable(other == null ? pm.getDefaultActivityIcon() : other.newDrawable(into.getResources()));
-        }
-        Request pending = waiting.get(key);
-        if (pending != null && pending.provisional && entry.info != null) {
-            cancel(key);
-            pending = null;
-        }
-        if (pending != null) {
-            pending.targets.add(new WeakReference<>(into));
+            view.setImageBitmap(known.pixels);
+            if (!known.refresh) return;
+        } else if (!same) view.setImageDrawable(pm.getDefaultActivityIcon());
+
+        Request pending = waiting.get(id);
+        if (pending != null && (!pending.provisional || entry.info == null)) {
+            pending.targets.add(new WeakReference<>(view));
             return;
         }
         Request request = new Request(entry.info == null);
-        request.targets.add(new WeakReference<>(into));
-        waiting.put(key, request);
+        if (pending != null) {
+            pending.cancelled = true;
+            request.targets.addAll(pending.targets);
+        }
+        request.targets.add(new WeakReference<>(view));
+        waiting.put(id, request);
+        int size = Math.min(192, Math.round(64 * view.getResources().getDisplayMetrics().density));
         worker.execute(() -> {
             if (request.cancelled) return;
-            Drawable image = null;
-            try {
-                image = entry.info == null ? pm.getActivityIcon(entry.component) : entry.info.getBadgedIcon(high ? 640 : 0);
-            } catch (PackageManager.NameNotFoundException|RuntimeException ignored) {}
-            if (image == null && entry.info != null) try {
-                image = entry.info.getBadgedIcon(0);
-            } catch (RuntimeException ignored) {}
-            Drawable result = image;
-            if (!request.cancelled) ui.post(() -> publish(key, request, result));
+            Bitmap pixels = read(pm, entry, size);
+            if (!request.cancelled) ui.post(() -> publish(id, request, pixels));
         });
     }
 
-    private void publish(String key, Request request, Drawable result) {
-        if (waiting.get(key) != request) return;
-        waiting.remove(key);
-        if (result == null) return;
-        // Keep the last rendered icon across transient package failures.
-        Drawable.ConstantState state = result.getConstantState();
-        if (state != null) {
-            cache.put(key, state);
-            if (request.provisional) stale.add(key);
-            else stale.remove(key);
+    private static Bitmap read(PackageManager pm, AppEntry entry, int size) {
+        if (entry.info != null) {
+            try {
+                Bitmap image = render(entry.info.getBadgedIcon(0), size);
+                if (image != null) return image;
+            } catch (RuntimeException ignored) {}
+            try {
+                Bitmap image = render(entry.info.getBadgedIcon(640), size);
+                if (image != null) return image;
+            } catch (RuntimeException ignored) {}
         }
+        // Never substitute an unbadged personal icon for a work profile.
+        if (!entry.user.equals(android.os.Process.myUserHandle())) return null;
+        try {
+            Bitmap image = render(pm.getActivityIcon(entry.component), size);
+            if (image != null) return image;
+        } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {}
+        try {
+            return render(pm.getApplicationIcon(entry.pkg), size);
+        } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    // Some providers return a non-null drawable which paints no pixels. Reject
+    // that result before it can replace a visible icon or enter the cache.
+    static Bitmap render(Drawable drawable, int size) {
+        if (drawable == null || size <= 0) return null;
+        Drawable image = drawable.mutate();
+        int w = Math.max(1, image.getIntrinsicWidth()), h = Math.max(1, image.getIntrinsicHeight());
+        float scale = size / (float)Math.max(w, h);
+        int dx = (size - Math.round(w * scale)) / 2, dy = (size - Math.round(h * scale)) / 2;
+        Bitmap pixels = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        image.setBounds(dx, dy, size - dx, size - dy);
+        image.draw(new Canvas(pixels));
+        int[] row = new int[size];
+        for (int y = 0; y < size; y++) {
+            pixels.getPixels(row, 0, size, 0, (y + size / 2) % size, size, 1);
+            for (int pixel : row) if ((pixel >>> 24) > 0) return pixels;
+        }
+        return null;
+    }
+
+    private void publish(String id, Request request, Bitmap pixels) {
+        if (waiting.get(id) != request) return;
+        waiting.remove(id);
+        if (pixels == null) return;
+        cache.put(id, new Icon(pixels, request.provisional));
         for (WeakReference<ImageView> ref : request.targets) {
-            ImageView view = ref.get();
-            if (view == null || !key.equals(view.getTag())) continue;
-            view.setImageDrawable(state == null ? result : state.newDrawable(view.getResources()));
+            ImageView target = ref.get();
+            if (target != null && id.equals(target.getTag())) target.setImageBitmap(pixels);
         }
     }
 }

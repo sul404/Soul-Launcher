@@ -1,5 +1,7 @@
 <resources>
  <style name="SoulHome" parent="android:style/Theme.Material.NoActionBar">
+  <item name="android:windowBackground">@android:color/transparent</item>
+  <item name="android:windowShowWallpaper">true</item>
   <item name="android:windowAnimationStyle">@null</item>
  </style>
 </resources>

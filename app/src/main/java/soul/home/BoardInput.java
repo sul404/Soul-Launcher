@@ -181,7 +181,7 @@ final class BoardInput {
             home.handler.removeCallbacks(flip);
             if (edge != 0) home.handler.postDelayed(flip, 540);
         }
-        if (board.settling) {
+        if (board.settling()) {
             clearHover();
             showVacancy(-1);
             return;
@@ -221,7 +221,7 @@ final class BoardInput {
             }
             finish(false);
         }
-        if (board.settling || board.offset != 0) board.settled();
+        if (board.settling() || board.offset() != 0) board.settled();
     }
 
     void finish(boolean commit) {
@@ -289,7 +289,7 @@ final class BoardInput {
         x0 = x;
         y0 = y;
         moved = stopped = swiping = longHeld = scrollWidget = false;
-        continuingPage = board.settling;
+        continuingPage = board.settling();
         pageStart = continuingPage ? board.pausePageAnimation() : 0;
         if (continuingPage) return true;
 
@@ -319,7 +319,7 @@ final class BoardInput {
         if (stopped) return true;
         if (act == MotionEvent.ACTION_CANCEL || act == MotionEvent.ACTION_POINTER_DOWN) {
             if (!removing) stopChildren(ev);
-            if (!dragging && board.offset != 0) board.settle(0);
+            if (!dragging && board.offset() != 0) board.settle(0);
             finish(false);
             return true;
         }
@@ -359,7 +359,7 @@ final class BoardInput {
             home.handler.removeCallbacks(hold);
             if (dragging || longHeld) {
                 // The destination layer can still be sliding in on a fast cross-page drop.
-                if (dragging && board.settling) board.settled();
+                if (dragging && board.settling()) board.settled();
                 if (dragging) drag(x, y);
                 finish(true);
                 return true;

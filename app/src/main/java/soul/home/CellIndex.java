@@ -13,6 +13,10 @@ final class CellIndex {
     private int cols, rows, pins;
 
     void rebuild(Iterable<Tile> visible, int columns, int rowCount) {
+        rebuild(visible, columns, rowCount, -1);
+    }
+
+    void rebuild(Iterable<Tile> visible, int columns, int rowCount, int page) {
         cols = columns;
         rows = rowCount;
         if (grid.length != cols * rows) grid = new Tile[cols * rows];
@@ -25,6 +29,7 @@ final class CellIndex {
                 pins = Math.max(pins, tile.x + 1);
                 continue;
             }
+            if (page >= 0 && tile.page != page) continue;
             for (int y = tile.y; y < Math.min(rows, tile.y + tile.h); y++)
                 Arrays.fill(grid, (rows - 1 - y) * cols + tile.x,
                         (rows - 1 - y) * cols + Math.min(cols, tile.x + tile.w), tile);
