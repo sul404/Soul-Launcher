@@ -1,0 +1,4 @@
+<resources>
+    <string name="panel">Open notifications or Quick Settings when you swipe down. Soul does not read the screen or accessibility events.</string>
+    <string name="panel_label">Soul Launcher · Panels</string>
+</resources>

@@ -1,0 +1,26 @@
+plugins {
+    id 'com.android.application'
+}
+def packageNameOverride = providers.gradleProperty("soulAppId").orElse("com.soul.launcher").get()
+def codeOverride = providers.gradleProperty("soulVersionCode").orElse("2").get().toInteger()
+android {
+    namespace "soul.home"
+    compileSdk 35
+    defaultConfig {
+        applicationId packageNameOverride
+        minSdk 24
+        targetSdk 35
+        versionCode codeOverride
+        versionName "0.2.0"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    lint {
+        disable 'ProtectedPermissions'
+    }
+}
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

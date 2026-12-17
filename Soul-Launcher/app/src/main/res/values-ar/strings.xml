@@ -1,0 +1,4 @@
+<resources>
+    <string name="panel">فتح الإشعارات أو الإعدادات السريعة عند السحب للأسفل. لا يقرأ سول محتوى الشاشة أو أحداث تسهيل الاستخدام.</string>
+    <string name="panel_label">لوحات سول لانشر</string>
+</resources>
