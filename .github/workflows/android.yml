@@ -8,7 +8,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,10 +34,12 @@ jobs:
           "$tools/aapt" dump badging Soul-Launcher.apk > badging.txt
           head -n 2 badging.txt
           grep -F "package: name='com.sul404.soul'" badging.txt
-          grep -F "versionCode='4' versionName='0.3.1'" badging.txt
+          grep -F "versionCode='7' versionName='0.4.0'" badging.txt
           if grep -F "android.permission.INTERNET" badging.txt; then exit 1; fi
           "$tools/aapt" dump xmltree Soul-Launcher.apk AndroidManifest.xml > manifest.txt
           grep -F 'android.intent.category.HOME' manifest.txt
+          grep -F 'soul.home.SettingsEntry' manifest.txt
+          grep -F 'android.intent.category.LAUNCHER' manifest.txt
           sha256sum Soul-Launcher.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
@@ -110,3 +112,30 @@ jobs:
           print("SOUL_HOME_OK", len(apps), "visible launch targets")
           PY
           done
+          adb shell input keyevent KEYCODE_SLEEP
+          sleep 2
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          sleep 2
+          adb shell uiautomator dump /sdcard/unlocked.xml
+          adb pull /sdcard/unlocked.xml unlocked.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          apps = [n for n in ET.parse("unlocked.xml").iter("node")
+                  if n.get("package") == "com.sul404.soul"
+                  and n.get("class") == "android.widget.LinearLayout"
+                  and n.get("clickable") == "true" and n.get("content-desc")
+                  and n.get("bounds") != "[0,0][0,0]"]
+          assert apps, "Home is blank after unlock"
+          print("SOUL_UNLOCK_OK", len(apps), "visible launch targets")
+          PY
+          adb shell am start -W -n com.sul404.soul/soul.home.SettingsEntry -a android.intent.action.MAIN -c android.intent.category.LAUNCHER
+          adb shell uiautomator dump /sdcard/settings.xml
+          adb pull /sdcard/settings.xml settings.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          texts = {n.get("text") for n in ET.parse("settings.xml").iter("node")}
+          assert "Soul settings" in texts and "Gestures" in texts, texts
+          print("SOUL_SETTINGS_ENTRY_OK")
+          PY
+          adb shell input keyevent HOME
