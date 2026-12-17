@@ -26,11 +26,28 @@ public final class Home extends Activity {
     SharedPreferences prefs;
     PackageManager pm;
     LauncherApps launcher;
-    AppWidgetHost host;
+    WidgetHost host;
     AppWidgetManager wm;
     final HashMap<Integer,AppWidgetHostView> hosts=new HashMap<>();
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     final Handler handler=new Handler(Looper.getMainLooper());
+    final Artwork artwork=new Artwork(handler);
+    final LinkedHashSet<Tile> chosen=new LinkedHashSet<>();
+    final ArrayList<Tile> dockItems=new ArrayList<>();
+    boolean selecting, dockEnabled, labels, dirty=true, loading, firstSetup, sortRequested;
+    int placing, iconPercent, dockHeight, dockTop, side, gridLeft, bottomSpace;
+    LinearLayout commands;
+    FrameLayout desk;
+    final int[][] colors={
+        {0xff000000,0xff17191c,0xfff4f5f7,0xffb1b5bb,0xffdce1e7,0xff17191c},
+        {0xffbfc4cb,0xffe2e5e9,0xff24282d,0xff565d65,0xff24282d,0xfff4f5f7},
+        {0xff040711,0xff182338,0xffedf3ff,0xffaabad9,0xff6688bc,0xff071125},
+        {0xff062c2d,0xff154343,0xffecfaf8,0xffa4d8d0,0xff79cbbb,0xff092a2a},
+        {0xff030303,0xff252525,0xffdfb867,0xffc7a25e,0xffdfb867,0xff101010},
+        {0xff13182f,0xff3f2c41,0xfffff2f1,0xffe3bcc9,0xffd4aab7,0xff281c32}
+    };
+    final String[] tones={"black","silver","ink","aqua","gold","berry"};
+    int tone;
     final ArrayList<Tile> items=new ArrayList<>();
     final LinkedHashMap<String,Entry> apps=new LinkedHashMap<>();
     final HashMap<Tile,View> views=new HashMap<>();
@@ -53,30 +70,49 @@ public final class Home extends Activity {
     static final class Entry {
         final String id,name,pkg;
         final LauncherActivityInfo info;
-        Drawable image;
+        final String search;
         long usage;
         int priority;
         Entry(LauncherActivityInfo a,long serial){
             info=a; name=a.getLabel().toString(); pkg=a.getComponentName().getPackageName();
+            search=normalize(name)+" "+pkg.toLowerCase(Locale.ROOT);
             id=serial+"|"+a.getComponentName().flattenToString();
         }
     }
 
     void palette(){
-        String mode=prefs.getString("theme","auto");
-        light=mode.equals("silver") || (mode.equals("auto") &&
-                (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)!=Configuration.UI_MODE_NIGHT_YES);
-        bg=light?0xffbfc4cb:0xff000000;
-        key=light?0xffe2e5e9:0xff17191c;
-        ink=light?0xff24282d:0xfff4f5f7;
-        muted=light?0xff565d65:0xffb1b5bb;
-        selected=light?0xff8e99a5:0xff5b6169;
-        onSelected=light?0xff11151a:0xffffffff;
-        getWindow().setNavigationBarColor(bg);
-        getWindow().setStatusBarColor(bg);
-        int flags=light?View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR:0;
-        if(light && Build.VERSION.SDK_INT>=26)flags|=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-        getWindow().getDecorView().setSystemUiVisibility(flags);
+        String mode=prefs.getString("theme","black");
+        tone=Arrays.asList(tones).indexOf(mode);
+        if(tone<0)tone=(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES?0:1;
+        int[] c=colors[tone];
+        bg=c[0];key=c[1];ink=c[2];muted=c[3];selected=c[4];onSelected=c[5];
+        light=tone==1;
+        boolean wallpaper=prefs.getBoolean("wallpaper",true);
+        Window window=getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        if(wallpaper)window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
+        window.setNavigationBarColor(wallpaper?Color.TRANSPARENT:bg);
+        window.setStatusBarColor(wallpaper?Color.TRANSPARENT:bg);
+        int flags=0;
+        if(!wallpaper&&light){
+            flags=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if(Build.VERSION.SDK_INT>=26)flags|=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        window.getDecorView().setSystemUiVisibility(flags);
+        if(root!=null)root.setBackgroundColor(wallpaper?0x29000000:bg);
+    }
+    void refreshRate(){
+        Display screen=getWindowManager().getDefaultDisplay();
+        Display.Mode nativeMode=screen.getMode();
+        float best=nativeMode.getRefreshRate();
+        for(Display.Mode m:screen.getSupportedModes()){
+            if(m.getPhysicalWidth()==nativeMode.getPhysicalWidth()&&m.getPhysicalHeight()==nativeMode.getPhysicalHeight())
+                best=Math.max(best,m.getRefreshRate());
+        }
+        WindowManager.LayoutParams params=getWindow().getAttributes();
+        params.preferredRefreshRate=best;
+        getWindow().setAttributes(params);
     }
     GradientDrawable box(int color,int radius){
         GradientDrawable b=new GradientDrawable(); b.setColor(color); b.setCornerRadius(d(radius));return b;
@@ -102,14 +138,19 @@ public final class Home extends Activity {
         ar=Locale.getDefault().getLanguage().equals("ar");
         prefs=getSharedPreferences("soul.home.v2",MODE_PRIVATE); pm=getPackageManager();
         launcher=getSystemService(LauncherApps.class);
-        wm=AppWidgetManager.getInstance(this);host=new AppWidgetHost(this,1510);
+        wm=AppWidgetManager.getInstance(this);host=new WidgetHost(this);
         pending=state==null?-1:state.getInt("pending",-1);
-        palette();
-        root=new FrameLayout(this);root.setBackgroundColor(bg);
-        board=new Board();root.addView(board,-1,-1);
+        page=state==null?0:state.getInt("page",0);
+        firstSetup=state==null?!prefs.getBoolean("homePrompt",false):state.getBoolean("firstSetup");
+        root=new FrameLayout(this);
+        palette();refreshRate();
+        desk=new FrameLayout(this);root.addView(desk,-1,-1);
+        board=new Board();desk.addView(board,-1,-1);
         dots=line(false);dots.setGravity(Gravity.CENTER);
-        root.addView(dots,new FrameLayout.LayoutParams(-1,d(32),Gravity.BOTTOM));
-        ghost=new ImageView(this);ghost.setVisibility(View.GONE);ghost.setAlpha(.89f);root.addView(ghost);
+        desk.addView(dots,new FrameLayout.LayoutParams(-1,d(22),Gravity.BOTTOM));
+        ghost=new ImageView(this);ghost.setVisibility(View.GONE);ghost.setAlpha(.93f);desk.addView(ghost);
+        commands=line(false);commands.setGravity(Gravity.CENTER);commands.setVisibility(View.GONE);
+        root.addView(commands,new FrameLayout.LayoutParams(-1,d(62),Gravity.BOTTOM));
         root.setOnApplyWindowInsetsListener((v,in)->{
             if(Build.VERSION.SDK_INT>=30){
                 android.graphics.Insets m=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
@@ -123,7 +164,7 @@ public final class Home extends Activity {
             if(loaded) render(false);
         });
         setContentView(root);
-        restore();
+        restore();sortRequested=prefs.getBoolean("sortWhenReady",false);
         IntentFilter changes=new IntentFilter();
         changes.addAction(Intent.ACTION_PACKAGE_ADDED); changes.addAction(Intent.ACTION_PACKAGE_REMOVED);
         changes.addAction(Intent.ACTION_PACKAGE_CHANGED); changes.addDataScheme("package");
@@ -132,17 +173,36 @@ public final class Home extends Activity {
         registered=true;
         board.setOnLongClickListener(v->{settings();return true;});
         board.setContentDescription(tr("الشاشة الرئيسية، ضغط مطول للإعدادات","Home, hold for settings"));
-        if(!prefs.getBoolean("homePrompt",false)){
+        if(firstSetup && state==null){
             prefs.edit().putBoolean("homePrompt",true).apply();
-            root.post(()->{ if(!isFinishing()&&pending<0) defaultHome(false); });
+            root.post(()->{if(!isFinishing()&&pending<0)defaultHome(false);});
         }
     }
     void dimensions(){
-        cols=Math.max(4,Math.min(8,board.getWidth()/d(81)));
-        int height=Math.max(1,board.getHeight()-d(46));
-        rows=Math.max(2,Math.min(9,height/d(101)));
-        cw=Math.max(1,board.getWidth()/cols); ch=Math.max(1,height/rows);
-        startTop=d(8);
+        int w=board.getWidth(),h=board.getHeight();
+        if(w<1||h<1)return;
+        labels=prefs.getBoolean("labels",false);
+        iconPercent=prefs.getInt("icon",84);
+        dockEnabled=prefs.getBoolean("dock",false);
+        cols=columns(prefs.getInt("cols",5));
+        rows=Layout.rows(prefs.getInt("rows",7));
+        side=Math.min(d(12),w/25);
+        startTop=Math.min(d(12),h/40);
+        bottomSpace=selecting?d(66):d(6);
+        dockHeight=dockEnabled?Math.min(d(80),Math.min(w/5,h/6)):0;
+        dockTop=h-bottomSpace-dockHeight;
+        int available=Math.max(1,dockTop-startTop-d(24));
+        if(w>h)rows=Math.min(rows,Math.max(2,available/d(50)));
+        cw=Math.max(1,(w-2*side)/cols);ch=Math.max(1,available/rows);
+        gridLeft=(w-cw*cols)/2;
+        FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)dots.getLayoutParams();
+        lp.bottomMargin=bottomSpace+dockHeight;
+        dots.setLayoutParams(lp);
+    }
+    void offerUsage(){
+        firstSetup=false;
+        if(!access()&&!prefs.contains("tilesEdited")&&!isFinishing()&&sheet==null&&pending<0)
+            usageSheet();
     }
     void defaultHome(boolean manual){
         try{
@@ -150,42 +210,68 @@ public final class Home extends Activity {
                 RoleManager m=getSystemService(RoleManager.class);
                 if(m!=null && m.isRoleAvailable(RoleManager.ROLE_HOME)){
                     if(m.isRoleHeld(RoleManager.ROLE_HOME)){
-                        if(manual)tell(tr("سول هو المشغّل الافتراضي","Soul is your default home"));
+                        if(!manual)offerUsage();else tell(tr("سول هو المشغّل الافتراضي","Soul is your default home"));
                         return;
                     }
                     startActivityForResult(m.createRequestRoleIntent(RoleManager.ROLE_HOME),DEFAULT);
                     return;
                 }
             }
-            startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
-        }catch(RuntimeException e){openSettings(Settings.ACTION_HOME_SETTINGS);}
+            startActivityForResult(new Intent(Settings.ACTION_HOME_SETTINGS),DEFAULT);
+        }catch(RuntimeException e){firstSetup=false;openSettings(Settings.ACTION_HOME_SETTINGS);}
     }
     void openSettings(String action){
         try{startActivity(new Intent(action));}catch(RuntimeException e){tell(tr("الخيار غير متاح","Unavailable on this device"));}
     }
-    @Override protected void onSaveInstanceState(Bundle out){out.putInt("pending",pending);super.onSaveInstanceState(out);}
-    @Override protected void onStart(){super.onStart();active=true;try{host.startListening();}catch(RuntimeException ignored){}
-        reload(false);
+    @Override protected void onSaveInstanceState(Bundle out){
+        out.putInt("pending",pending);out.putInt("page",page);
+        out.putBoolean("firstSetup",firstSetup);super.onSaveInstanceState(out);
+    }
+    final LauncherApps.Callback changesCallback=new LauncherApps.Callback(){
+        @Override public void onPackageRemoved(String pkg,UserHandle user){changed();}
+        @Override public void onPackageAdded(String pkg,UserHandle user){changed();}
+        @Override public void onPackageChanged(String pkg,UserHandle user){changed();}
+        @Override public void onPackagesAvailable(String[] packages,UserHandle user,boolean replacing){changed();}
+        @Override public void onPackagesUnavailable(String[] packages,UserHandle user,boolean replacing){changed();}
+    };
+    boolean listening;
+    @Override protected void onStart(){
+        super.onStart();active=true;
+        try{host.startListening();}catch(RuntimeException ignored){}
+        if(!listening)try{launcher.registerCallback(changesCallback,handler);listening=true;}catch(RuntimeException ignored){}
+        if(!loaded||dirty||!listening||sortRequested)reload(false);
     }
     @Override protected void onStop(){
-        active=false; board.cancelDrag();
-        try{host.stopListening();}catch(RuntimeException ignored){} super.onStop();
+        active=false;board.cancelDrag();
+        try{host.stopListening();}catch(RuntimeException ignored){}
+        super.onStop();
     }
     @Override protected void onDestroy(){
-        epoch++; close();worker.shutdownNow(); handler.removeCallbacksAndMessages(null);
+        epoch++;close();artwork.close();worker.shutdownNow();handler.removeCallbacksAndMessages(null);
         if(registered)unregisterReceiver(packages);
+        if(listening)launcher.unregisterCallback(changesCallback);
         super.onDestroy();
     }
     @Override protected void onNewIntent(Intent i){
         super.onNewIntent(i);setIntent(i);close();board.cancelDrag();
-        if(page!=0){page=0;render(true);}
+        if(selecting)endSelection();
+        if(page!=0){page=0;render(false);}
     }
-    @Override public void onBackPressed(){ if(board.dragging)board.cancelDrag();else if(page!=0){page=0;render(true);} }
-    final Runnable refresh=()->reload(false);
+    @Override public void onBackPressed(){
+        if(board.dragging)board.cancelDrag();
+        else if(selecting)endSelection();
+        else if(page!=0){page=0;render(false);}
+    }
+    final Runnable refresh=()->{if(active&&!isDestroyed())reload(false);};
+    void changed(){
+        dirty=true;
+        handler.removeCallbacks(refresh);
+        if(active)handler.postDelayed(refresh,280);
+    }
     final BroadcastReceiver packages=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){
             if(i.getBooleanExtra(Intent.EXTRA_REPLACING,false) && Intent.ACTION_PACKAGE_REMOVED.equals(i.getAction()))return;
-            handler.removeCallbacks(refresh); handler.postDelayed(refresh,420);
+            changed();
         }
     };
     boolean access(){
@@ -202,35 +288,45 @@ public final class Home extends Activity {
         }catch(RuntimeException ignored){}
         return Collections.emptyMap();
     }
-    int rank(String p,String dial){
-        if(p.equals(dial)||p.endsWith(".dialer")||p.endsWith(".contacts.dialer"))return 0;
-        if(p.endsWith(".camera")||p.endsWith(".camera2")||p.equals("com.google.android.GoogleCamera"))return 1;
-        if(p.equals("org.telegram.messenger")||p.equals("org.telegram.messenger.web"))return 2;
-        if(p.equals("com.whatsapp")||p.equals("com.whatsapp.w4b"))return 3;
-        return 4;
-    }
     void reload(boolean reorder){
         if(isDestroyed())return;
-        final boolean sortNow=reorder || prefs.getBoolean("sortWhenReady",false);
+        if(reorder){
+            sortRequested=true;
+            prefs.edit().putBoolean("sortWhenReady",true).apply();
+        }
+        if(!active||selecting||board.busy()){refreshWaiting=true;dirty=true;return;}
+        if(loading){dirty=true;return;}
+        loading=true;
+        if(dirty)artwork.clear();
+        dirty=false;
+        final boolean sortNow=sortRequested;
         int token=++epoch;
         worker.execute(()->{
             ArrayList<Entry> all=new ArrayList<>();
             UserManager users=getSystemService(UserManager.class);
-            String dial="";
+            String dial="",camera="";
             try{dial=getSystemService(android.telecom.TelecomManager.class).getDefaultDialerPackage();}catch(RuntimeException ignored){}
+            try{
+                ResolveInfo ri=pm.resolveActivity(new Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),PackageManager.MATCH_DEFAULT_ONLY);
+                if(ri!=null)camera=ri.activityInfo.packageName;
+            }catch(RuntimeException ignored){}
             Map<String,UsageStats> recent=stats();
             HashSet<Long> scanned=new HashSet<>();
-            for(UserHandle user:users.getUserProfiles()){
+            List<UserHandle> profiles;
+            try{profiles=users.getUserProfiles();}catch(RuntimeException ex){profiles=Collections.singletonList(android.os.Process.myUserHandle());}
+            for(UserHandle user:profiles){
                 try{
                     if(!user.equals(android.os.Process.myUserHandle())&&(!users.isUserUnlocked(user)||users.isQuietModeEnabled(user)))continue;
                     long serial=users.getSerialNumberForUser(user);
+                    if(serial<0)continue;
                     List<LauncherActivityInfo> found=launcher.getActivityList(null,user);
-                    if(found==null || found.isEmpty())continue;
+                    if(found==null||found.isEmpty())continue;
                     scanned.add(serial);
                     for(LauncherActivityInfo a:found){
                         if(a.getComponentName().getPackageName().equals(getPackageName()))continue;
                         try{
-                            Entry e=new Entry(a,serial);e.priority=rank(e.pkg,dial);
+                            Entry e=new Entry(a,serial);
+                            e.priority=rank(e.pkg,dial,camera);
                             UsageStats u=recent.get(e.pkg);
                             if(u!=null&&user.equals(android.os.Process.myUserHandle()))e.usage=u.getTotalTimeInForeground();
                             all.add(e);
@@ -240,18 +336,32 @@ public final class Home extends Activity {
             }
             Collator sort=Collator.getInstance();
             all.sort((a,b)->{
-                int x=Integer.compare(a.priority,b.priority); if(x!=0)return x;
+                int x=Integer.compare(a.priority,b.priority);
+                if(x!=0)return x;
                 x=Long.compare(b.usage,a.usage);
                 return x!=0?x:sort.compare(a.name,b.name);
             });
+            // Reserve one bottom position per priority category, including on dual-profile devices.
+            LinkedHashSet<Entry> ordered=new LinkedHashSet<>();
+            for(int i=0;i<4;i++)for(Entry e:all)if(e.priority==i){ordered.add(e);break;}
+            ordered.addAll(all);
             runOnUiThread(()->{
                 if(isDestroyed()||token!=epoch)return;
-                if(board.dragging||board.held!=null){refreshWaiting=true;return;}
-                if(all.isEmpty()&&!items.isEmpty())return;
-                apps.clear();for(Entry e:all)apps.put(e.id,e);
+                loading=false;
+                if(!active||board.busy()||selecting){refreshWaiting=true;dirty=true;return;}
+                if(ordered.isEmpty()&&!items.isEmpty()){dirty=true;return;}
+                apps.clear();for(Entry e:ordered)apps.put(e.id,e);
                 synchronize(scanned,sortNow);
-                if(sortNow)prefs.edit().remove("sortWhenReady").apply();
+                if(sortNow){
+                    sortRequested=false;
+                    prefs.edit().remove("sortWhenReady").apply();
+                }
+                if(prefs.getBoolean("dock",false)&&!prefs.getBoolean("seeded",false)&&!items.isEmpty()){
+                    seedDock(items);
+                    prefs.edit().putBoolean("seeded",true).apply();
+                }
                 loaded=true;save();render(false);
+                if(dirty||sortRequested)handler.post(refresh);
             });
         });
     }
@@ -275,7 +385,7 @@ public final class Home extends Activity {
             HashMap<String,Integer> order=new HashMap<>();
             for(String id:apps.keySet())order.put(id,order.size());
             ArrayList<Tile> single=new ArrayList<>();
-            for(Tile t:items)if(!t.widget()&&!t.group())single.add(t);
+            for(Tile t:items)if(!t.widget()&&!t.group()&&!t.pinned)single.add(t);
             single.sort(Comparator.comparingInt(t->order.getOrDefault(t.apps.get(0),Integer.MAX_VALUE)));
             int j=0;
             for(int i=0;i<items.size();i++)if(!items.get(i).widget()&&!items.get(i).group())items.set(i,single.get(j++));
@@ -284,7 +394,7 @@ public final class Home extends Activity {
     }
     void save(){
         org.json.JSONArray data=new org.json.JSONArray();
-        for(Tile t:items)data.put(new org.json.JSONArray().put(t.w).put(t.h).put(t.widget).put(new org.json.JSONArray(t.apps)));
+        for(Tile t:items)data.put(new org.json.JSONArray().put(t.w).put(t.h).put(t.widget).put(new org.json.JSONArray(t.apps)).put(t.pinned));
         prefs.edit().putString("tiles",data.toString()).apply();
     }
     void restore(){
@@ -293,7 +403,7 @@ public final class Home extends Activity {
             for(int i=0;i<data.length();i++){
                 org.json.JSONArray row=data.optJSONArray(i);if(row==null)continue;
                 Tile t=new Tile();t.w=clamp(row.optInt(0,1),10);t.h=clamp(row.optInt(1,1),10);
-                t.widget=row.optInt(2,-1);
+                t.widget=row.optInt(2,-1);t.pinned=!t.widget()&&row.optBoolean(4,false);
                 org.json.JSONArray ids=row.optJSONArray(3);
                 if(ids!=null)for(int k=0;k<ids.length();k++)t.apps.add(ids.getString(k));
                 if(t.widget()||!t.apps.isEmpty())items.add(t);
@@ -301,175 +411,320 @@ public final class Home extends Activity {
         }catch(org.json.JSONException ignored){}
     }
 
-    Drawable image(Entry e){
-        if(e==null)return null;
-        if(e.image==null)try{e.image=e.info.getBadgedIcon(0);}catch(RuntimeException ignored){}
-        if(e.image==null)return pm.getDefaultActivityIcon();
-        Drawable.ConstantState s=e.image.getConstantState();
-        return s==null?e.image:s.newDrawable(getResources());
-    }
+    void edited(){prefs.edit().putBoolean("tilesEdited",true).apply();save();}
     void launch(String id){
-        Entry a=apps.get(id);
-        if(a==null){tell(tr("التطبيق غير متاح","App unavailable"));return;}
-        try{launcher.startMainActivity(a.info.getComponentName(),a.info.getUser(),null,null);close();}
-        catch(RuntimeException e){tell(tr("تعذّر فتح التطبيق","Could not launch app"));reload(false);}
+        Entry e=apps.get(id);
+        if(e==null){tell(tr("التطبيق غير متاح","App unavailable"));return;}
+        try{
+            if(e.info.getUser().equals(android.os.Process.myUserHandle())){
+                Intent main=Intent.makeMainActivity(e.info.getComponentName());
+                main.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(main);
+            }else launcher.startMainActivity(e.info.getComponentName(),e.info.getUser(),null,null);
+            close();
+        }catch(RuntimeException ex){
+            try{launcher.startMainActivity(e.info.getComponentName(),e.info.getUser(),null,null);close();}
+            catch(RuntimeException ignored){tell(tr("تعذّر فتح التطبيق","Could not open app"));changed();}
+        }
     }
-    int width(Tile a){return Math.min(a.w,cols)*cw;}
-    int height(Tile a){return Math.min(a.h,rows)*ch;}
-    int left(Tile a){return rtl()?board.getWidth()-a.x*cw-width(a):a.x*cw;}
-    int top(Tile a){return startTop+a.y*ch;}
-
+    int dockCell(){return Math.min((board.getWidth()-2*side)/MAX_PINS,d(88));}
+    int width(Tile t){return t.page==DOCK?dockCell():Math.min(t.w,cols)*cw;}
+    int height(Tile t){return t.page==DOCK?dockHeight:Math.min(t.h,rows)*ch;}
+    int left(Tile t){
+        int pos=t.page==DOCK?(board.getWidth()-dockCell()*dockItems.size())/2+t.x*dockCell():gridLeft+t.x*cw;
+        return rtl()?board.getWidth()-pos-width(t):pos;
+    }
+    int top(Tile t){return t.page==DOCK?dockTop:startTop+t.y*ch;}
+    boolean here(Tile t){return t.page==page||t.page==DOCK;}
+    ImageView appIcon(String id,boolean large){
+        ImageView im=new ImageView(this);
+        im.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        artwork.load(im,apps.get(id),large);
+        return im;
+    }
     View appView(Tile t,int w,int h){
-        LinearLayout l=line(true);l.setGravity(Gravity.CENTER);
-        int size=Math.min(Math.min(w-d(12),h-d(28)),d(56*Math.max(t.w,t.h)));
-        size=Math.max(1,size);
+        boolean dock=t.page==DOCK;
+        boolean named=labels&&!dock&&!t.group()&&h>d(54);
+        int room=h-(named?d(20):0);
+        int size=Math.max(1,Math.min(w,room)*(dock?76:iconPercent)/100);
+        LinearLayout content=line(true);content.setGravity(Gravity.CENTER);
         if(t.group()){
             GridLayout preview=new GridLayout(this);preview.setColumnCount(2);
-            preview.setBackground(box(key,17));int pad=d(4);
+            int pad=Math.max(1,size/12),edge=Math.max(1,(size-2*pad)/2);
             preview.setPadding(pad,pad,pad,pad);
+            preview.setBackground(box(alpha(key,226),Math.max(10,(int)(size/density*.30f))));
             for(int i=0;i<Math.min(4,t.apps.size());i++){
-                ImageView im=new ImageView(this);im.setPadding(d(2),d(2),d(2),d(2));
-                im.setImageDrawable(image(apps.get(t.apps.get(i))));
-                preview.addView(im,Math.max(1,(size-2*pad)/2),Math.max(1,(size-2*pad)/2));
+                ImageView im=appIcon(t.apps.get(i),size>d(125));
+                im.setPadding(d(1),d(1),d(1),d(1));preview.addView(im,edge,edge);
             }
-            l.addView(preview,size,size);
-            l.addView(new Space(this),1,d(22));
-            l.setContentDescription(tr("مجموعة، ","Folder, ")+t.apps.size());
+            content.addView(preview,size,size);
+            content.setContentDescription(tr("مجموعة، ","Folder, ")+t.apps.size());
         }else{
-            Entry a=apps.get(t.apps.get(0));
-            ImageView im=new ImageView(this); im.setImageDrawable(a==null?pm.getDefaultActivityIcon():image(a));
-            if(t.w!=t.h){
-                FrameLayout f=new FrameLayout(this);f.setBackground(box(key,22));
-                f.addView(im,new FrameLayout.LayoutParams(size,size,Gravity.CENTER));
-                l.addView(f,Math.max(1,w-d(12)),Math.max(1,h-d(29)));
-            }else l.addView(im,size,size);
-            TextView name=label(a==null?tr("متوقف","Paused"):a.name,12,ink);
-            name.setSingleLine();name.setEllipsize(TextUtils.TruncateAt.END);name.setGravity(Gravity.CENTER);
-            name.setPadding(d(3),0,d(3),0);l.addView(name,-1,d(22));
+            String id=t.apps.get(0);
+            Entry e=apps.get(id);
+            ImageView im=appIcon(id,size>d(52)||t.w>1||t.h>1);
+            if(!dock&&t.w!=t.h){
+                FrameLayout tray=new FrameLayout(this);
+                tray.setBackground(box(alpha(key,200),20));
+                int iw=Math.max(1,w-d(6)),ih=Math.max(1,room-d(6));
+                size=Math.min(size,Math.min(iw,ih));
+                tray.addView(im,new FrameLayout.LayoutParams(size,size,Gravity.CENTER));
+                content.addView(tray,iw,ih);
+            }else content.addView(im,size,size);
+            String title=e==null?tr("متوقف","Paused"):e.name;
+            content.setContentDescription(title);
+            if(named){
+                boolean photo=prefs.getBoolean("wallpaper",true);
+                TextView name=label(title,12,photo?Color.WHITE:ink);
+                if(photo)name.setShadowLayer(d(3),0,d(1),0xdf000000);
+                name.setSingleLine();name.setEllipsize(TextUtils.TruncateAt.END);name.setGravity(Gravity.CENTER);
+                name.setPadding(d(2),0,d(2),0);content.addView(name,-1,d(20));
+            }
         }
-        l.setOnClickListener(v->{if(t.group())folder(t);else launch(t.apps.get(0));});
-        l.setOnLongClickListener(v->{options(t);return true;});
-        return l;
+        content.setOnClickListener(v->{if(selecting)select(t);else if(t.group())folder(t);else launch(t.apps.get(0));});
+        content.setOnLongClickListener(v->{if(!selecting)options(t);return true;});
+        return content;
+    }
+    static int alpha(int c,int a){return (c&0xffffff)|(a<<24);}
+    FrameLayout.LayoutParams at(int width,int height,int x,int y){
+        FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(width,height,Gravity.TOP|Gravity.LEFT);
+        p.leftMargin=x;p.topMargin=y;return p;
     }
     void render(boolean animate){
-        if(cw<=0 || !loaded)return;
-        pages=pack(items,cols,rows);
+        if(cw<=0||!loaded)return;
+        pages=arrange(items,cols,rows,dockEnabled);
         page=Math.max(0,Math.min(page,pages-1));
-        HashMap<Tile,View> old=new HashMap<>(views);
-        board.removeAllViews();views.clear();
-        for(Tile a:items){
-            if(a.page!=page)continue;
-            int w=width(a),h=height(a);
-            View child=a.widget()?widgetView(a,w,h):appView(a,w,h);
-            views.put(a,child);
-            FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(w,h,Gravity.TOP|Gravity.LEFT);
-            lp.leftMargin=left(a);lp.topMargin=top(a);
-            board.addView(child,lp);
-            if(board.dragging && a==board.held && !board.sizing)child.setVisibility(View.INVISIBLE);
-            View prior=old.get(a);
-            if(animate&&prior!=null&&prior.getWidth()>0){
-                child.setTranslationX(prior.getX()-left(a));
-                child.setTranslationY(prior.getY()-top(a));
-                child.animate().translationX(0).translationY(0).setDuration(170).start();
-            }
-        }
+        dockItems.clear();
+        for(Tile t:items)if(t.page==DOCK)dockItems.add(t);
+        board.populate(animate);
+        updateDots();
+    }
+    void updateDots(){
         dots.removeAllViews();
-        if(pages>1)for(int p=0;p<pages;p++){
-            if(pages>13 && Math.abs(p-page)>4&&p!=0&&p!=pages-1)continue;
-            View dot=new View(this);dot.setBackground(box(p==page?ink:muted,4));
-            dot.setAlpha(p==page?1f:.46f);
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(d(p==page?16:5),d(5));
-            lp.setMargins(d(3),0,d(3),0);dots.addView(dot,lp);
+        dots.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        int mark=prefs.getBoolean("mirror",false)?pages-1-page:page;
+        boolean photo=prefs.getBoolean("wallpaper",true);
+        if(pages>1){
+            LinearLayout pill=line(false);
+            pill.setPadding(d(6),0,d(6),0);
+            if(photo)pill.setBackground(box(0x55000000,10));
+            for(int n=0;n<pages;n++){
+                if(pages>11&&Math.abs(n-mark)>3&&n!=0&&n!=pages-1)continue;
+                View dot=new View(this);dot.setBackground(box(photo?Color.WHITE:ink,4));
+                dot.setAlpha(n==mark?1f:.48f);
+                LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(d(n==mark?15:5),d(5));
+                p.setMargins(d(3),0,d(3),0);pill.addView(dot,p);
+            }
+            dots.addView(pill,-2,d(17));
         }
         dots.setContentDescription((page+1)+" / "+pages);
     }
-    void turn(int delta){
-        if(page+delta<0||page+delta>=pages)return;
-        page+=delta;render(false);
-        board.animate().cancel();
-        board.setTranslationX((rtl()?-1:1)*delta*board.getWidth()*.19f);
-        board.setAlpha(.62f);
-        board.animate().translationX(0).alpha(1f).setDuration(205).start();
-    }
     void performSwipe(float dx,float dy,float x){
-        int action=swipe(dx<0,Math.abs(dx)>Math.abs(dy),dy<0,rtl(),page,pages,x>board.getWidth()/2f,
-                prefs.getInt("down",0),sheet!=null);
+        int action=swipe(dx<0,Math.abs(dx)>Math.abs(dy),dy<0,prefs.getBoolean("mirror",false),
+                page,pages,x>board.getWidth()/2f,prefs.getInt("down",0),sheet!=null);
+        if(action==NEXT||action==BACK){board.settle(action==NEXT?1:-1);return;}
+        board.settle(0);
+        if(selecting)return;
         switch(action){
-            case NEXT:turn(1);return;
-            case BACK:turn(-1);return;
             case UP:case LEFT:case RIGHT:
                 String target=prefs.getString("direction"+action,"");
                 if(!target.isEmpty()&&apps.containsKey(target))launch(target);
                 else pick(action);
-                return;
-            case SEARCH: search();return;
-            case QUICK:case ALERTS:
-                if(!Panels.show(action==QUICK))panelSettings();return;
+                break;
+            case SEARCH:search();break;
+            case QUICK:case ALERTS:if(!Panels.show(action==QUICK))panelSettings();break;
         }
     }
 
+    /** Adjacent pages are prepared between gestures. A swipe only translates three layers. */
     final class Board extends FrameLayout {
-        float x0,y0;
-        boolean stopped,dragging,sizing,swiping,moved,longHeld;
+        final HashMap<Integer,FrameLayout> layers=new HashMap<>();
+        final HashMap<Tile,View> tiles=new HashMap<>();
+        final HashMap<Tile,Boolean> priorPins=new HashMap<>();
+        final Runnable warm=()->{
+            if(busy()||!active||!loaded)return;
+            prepare(page+1);prepare(page-1);
+        };
+        float x0,y0,offset;
+        boolean stopped=true,dragging,sizing,swiping,moved,longHeld,scrollWidget,horizontal,settling;
         Tile held,hover,combine;
         int fromPage,fromW,fromH,edge;
         boolean after,center;
         final ArrayList<Tile> before=new ArrayList<>();
         final int slop=ViewConfiguration.get(Home.this).getScaledTouchSlop();
         Board(){super(Home.this);setClickable(true);setMotionEventSplittingEnabled(false);}
+        boolean busy(){return dragging||swiping||!stopped||settling;}
+        int direction(){return prefs.getBoolean("mirror",false)?-1:1;}
+        void scheduleWarm(){removeCallbacks(warm);postOnAnimationDelayed(warm,80);}
+        void resetLayers(){
+            removeCallbacks(warm);settling=false;offset=0;
+            for(FrameLayout layer:layers.values())layer.animate().setListener(null).withEndAction(null).cancel();
+            removeAllViews();layers.clear();tiles.clear();views.clear();
+        }
+        void populate(boolean animate){
+            HashMap<Tile,PointF> origins=new HashMap<>();
+            if(animate)for(Map.Entry<Tile,View> e:views.entrySet()){
+                View v=e.getValue();
+                if(v.getWidth()>0)origins.put(e.getKey(),new PointF(v.getX(),v.getY()));
+            }
+            resetLayers();prepare(page);
+            if(dockEnabled){
+                View rail=new View(Home.this);
+                int rw=Math.min(getWidth()-2*side,dockCell()*MAX_PINS+d(8));
+                rail.setBackground(box(alpha(key,202),26));
+                addView(rail,at(rw,dockHeight,(getWidth()-rw)/2,dockTop));
+                for(Tile t:dockItems)attachTile(this,t);
+            }
+            refreshCurrent();
+            for(Map.Entry<Tile,PointF> e:origins.entrySet()){
+                View v=views.get(e.getKey());if(v==null)continue;
+                Tile t=e.getKey();
+                v.setTranslationX(e.getValue().x-left(t));v.setTranslationY(e.getValue().y-top(t));
+                v.animate().translationX(0).translationY(0).setDuration(170).start();
+            }
+            if(!dragging)scheduleWarm();
+        }
+        void attachTile(FrameLayout parent,Tile t){
+            int w=width(t),h=height(t);
+            View v=t.widget()?widgetView(t,w,h):appView(t,w,h);
+            if(selecting){
+                FrameLayout wrap=new FrameLayout(Home.this);
+                wrap.addView(v,-1,-1);
+                View cover=new View(Home.this);cover.setOnClickListener(x->select(t));
+                cover.setContentDescription(v.getContentDescription());
+                wrap.addView(cover,-1,-1);
+                if(chosen.contains(t)){
+                    GradientDrawable border=box(alpha(selected,65),18);border.setStroke(d(2),selected);
+                    cover.setBackground(border);
+                    ImageView check=icon(R.drawable.ic_check,onSelected);
+                    check.setBackground(box(selected,13));check.setPadding(d(3),d(3),d(3),d(3));
+                    wrap.addView(check,new LayoutParams(d(23),d(23),Gravity.TOP|Gravity.END));
+                }
+                v=wrap;
+            }
+            tiles.put(t,v);
+            if(dragging&&held==t&&!sizing)v.setVisibility(INVISIBLE);
+            parent.addView(v,at(w,h,left(t),top(t)));
+        }
+        void prepare(int index){
+            if(index<0||index>=pages||layers.containsKey(index))return;
+            FrameLayout layer=new FrameLayout(Home.this);
+            layers.put(index,layer);
+            for(Tile t:items)if(t.page==index)attachTile(layer,t);
+            layer.setTranslationX((index-page)*direction()*getWidth());
+            layer.setImportantForAccessibility(index==page?IMPORTANT_FOR_ACCESSIBILITY_AUTO:IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            addView(layer,0,new LayoutParams(-1,-1));
+        }
+        void refreshCurrent(){
+            views.clear();
+            for(Map.Entry<Tile,View> e:tiles.entrySet())if(here(e.getKey()))views.put(e.getKey(),e.getValue());
+        }
+        void follow(float dx){
+            int dir=direction();
+            int next=page+(dx<0?dir:-dir);
+            prepare(next);
+            offset=(next<0||next>=pages)?dx*.12f:dx;
+            int w=getWidth();
+            for(int n=page-1;n<=page+1;n++){
+                FrameLayout f=layers.get(n);if(f!=null)f.setTranslationX((n-page)*dir*w+offset);
+            }
+        }
+        void settled(){
+            settling=false;offset=0;
+            Iterator<Map.Entry<Integer,FrameLayout>> it=layers.entrySet().iterator();
+            while(it.hasNext()){
+                Map.Entry<Integer,FrameLayout> e=it.next();
+                int n=e.getKey();FrameLayout f=e.getValue();
+                f.animate().withEndAction(null).cancel();
+                if(Math.abs(n-page)>1){removeView(f);it.remove();continue;}
+                f.setTranslationX((n-page)*direction()*getWidth());
+                f.setImportantForAccessibility(n==page?IMPORTANT_FOR_ACCESSIBILITY_AUTO:IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            }
+            tiles.entrySet().removeIf(e->e.getKey().page!=DOCK&&!layers.containsKey(e.getKey().page));
+            refreshCurrent();scheduleWarm();flush();
+        }
+        void settle(int change){
+            if(!loaded||layers.isEmpty()||(change==0&&offset==0))return;
+            prepare(page+change);page+=change;settling=true;
+            if(change!=0)updateDots();
+            for(Map.Entry<Integer,FrameLayout> e:layers.entrySet()){
+                ViewPropertyAnimator animation=e.getValue().animate()
+                        .translationX((e.getKey()-page)*direction()*getWidth())
+                        .setDuration(change==0?145:205).setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
+                if(e.getKey()==page)animation.withEndAction(this::settled);
+                animation.start();
+            }
+        }
+        void flush(){
+            if(refreshWaiting&&!busy()&&!selecting&&active){
+                refreshWaiting=false;handler.removeCallbacks(refresh);handler.post(refresh);
+            }
+        }
         Tile hit(float x,float y){
-            for(Tile a:items)if(page==a.page && x>=left(a)&&x<left(a)+width(a)&&y>=top(a)&&y<top(a)+height(a))return a;
+            for(Tile t:items)if(here(t)&&x>=left(t)&&x<left(t)+width(t)&&y>=top(t)&&y<top(t)+height(t))return t;
             return null;
         }
+        void stopChildren(MotionEvent ev){
+            MotionEvent stop=MotionEvent.obtain(ev);stop.setAction(MotionEvent.ACTION_CANCEL);
+            super.dispatchTouchEvent(stop);stop.recycle();
+        }
         final Runnable hold=()->{
-            if(stopped||swiping||sheet!=null||!active)return;
+            if(stopped||swiping||sheet!=null||!active||scrollWidget)return;
             longHeld=true;
-            MotionEvent cancelled=MotionEvent.obtain(SystemClock.uptimeMillis(),SystemClock.uptimeMillis(),MotionEvent.ACTION_CANCEL,x0,y0,0);
-            super.dispatchTouchEvent(cancelled);
-            cancelled.recycle();
+            MotionEvent cancel=MotionEvent.obtain(SystemClock.uptimeMillis(),SystemClock.uptimeMillis(),MotionEvent.ACTION_CANCEL,x0,y0,0);
+            super.dispatchTouchEvent(cancel);cancel.recycle();
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            if(selecting){if(held!=null)select(held);return;}
             if(held==null){settings();return;}
+            View child=views.get(held);
+            if(child==null||child.getWidth()<1||child.getHeight()<1)return;
             fromPage=page;fromW=held.w;fromH=held.h;
-            before.clear();before.addAll(items);
+            before.clear();before.addAll(items);priorPins.clear();
+            for(Tile t:items)priorPins.put(t,t.pinned);
             dragging=true;
-            View child=views.get(held);if(child==null){dragging=false;return;}
             if(!sizing){
                 int w=child.getWidth(),h=child.getHeight();
-                if(w<=0||h<=0){dragging=false;return;}
-                Bitmap bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
-                child.draw(new Canvas(bitmap));ghost.setImageBitmap(bitmap);
-                ghost.setLayoutParams(new FrameLayout.LayoutParams(w,h,Gravity.LEFT|Gravity.TOP));
-                ghost.setVisibility(VISIBLE);position(x0,y0);
+                // A drag snapshot has a bounded pixel count even for full-screen widgets.
+                float scale=Math.min(1f,900f/Math.max(w,h));
+                Bitmap snapshot=Bitmap.createBitmap(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)),Bitmap.Config.ARGB_8888);
+                Canvas canvas=new Canvas(snapshot);canvas.scale(scale,scale);
+                try{child.draw(canvas);}catch(RuntimeException ex){canvas.drawColor(key);}
+                ghost.setImageBitmap(snapshot);ghost.setScaleType(ImageView.ScaleType.FIT_XY);
+                ghost.setLayoutParams(at(w,h,0,0));ghost.setVisibility(VISIBLE);position(x0,y0);
                 child.setVisibility(INVISIBLE);
             }
         };
         void position(float x,float y){
-            ghost.setTranslationX(x-width(held)/2f);
-            ghost.setTranslationY(y-height(held)/2f-d(12));
+            ghost.setTranslationX(x-ghost.getLayoutParams().width/2f);
+            ghost.setTranslationY(y-ghost.getLayoutParams().height/2f-d(10));
         }
         final Runnable over=()->{
             if(!dragging||sizing||hover==null||hover==held)return;
-            if(center && !held.widget() && !held.group() && !hover.widget()){
-                combine=hover;View h=views.get(hover);
-                if(h!=null){h.animate().scaleX(.83f).scaleY(.83f).setDuration(125).start();performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);}
-            }else{
-                move(items,held,hover,after,false);render(true);
+            if(center&&!held.widget()&&!held.group()&&!hover.widget()){
+                combine=hover;View v=views.get(hover);
+                if(v!=null){v.animate().scaleX(.82f).scaleY(.82f).setDuration(130).start();performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);}
+                return;
             }
+            if(hover.page==DOCK&&held.widget())return;
+            if(dockEnabled&&held.pinned!=hover.pinned){
+                if(hover.pinned&&dockItems.size()>=MAX_PINS)hover.pinned=false;
+                held.pinned=!held.pinned;
+            }
+            if(move(items,held,hover,after,false))render(true);
         };
-        final Runnable flip=()->{
-            if(!dragging||sizing||edge==0)return;
-            int next=page+edge;
-            if(next>=0&&next<pages){
+        final Runnable flip=new Runnable(){
+            @Override public void run(){
+                if(!dragging||sizing||edge==0)return;
+                int next=page+edge;
+                if(next<0||next>=pages)return;
                 clearHover();page=next;render(false);
-                handler.postDelayed(this::repeatEdge,650);
+                handler.postDelayed(this,750);
             }
         };
-        void repeatEdge(){if(edge!=0&&dragging)flip.run();}
         void clearHover(){
             handler.removeCallbacks(over);
-            if(combine!=null){
-                View v=views.get(combine);if(v!=null)v.animate().scaleX(1).scaleY(1).setDuration(130).start();
-            }
+            View v=views.get(combine);
+            if(v!=null)v.animate().scaleX(1).scaleY(1).setDuration(120).start();
             hover=combine=null;
         }
         void drag(float x,float y){
@@ -478,234 +733,418 @@ public final class Home extends Activity {
             if(sizing){
                 int w=fromW+Math.round((rtl()?-1:1)*(x-x0)/cw);
                 int h=fromH+Math.round((y0-y)/ch);
-                resize(held,w,h);
-                return;
+                resize(held,w,h);return;
             }
             position(x,y);
-            int dir=(x<d(18)?-1:x>getWidth()-d(18)?1:0)*(rtl()?-1:1);
+            int dir=(x<d(16)?-1:x>getWidth()-d(16)?1:0)*direction();
             if(edge!=dir){edge=dir;handler.removeCallbacks(flip);if(edge!=0)handler.postDelayed(flip,540);}
             if(edge!=0){clearHover();return;}
             Tile t=hit(x,y);
             if(t==null||t==held){clearHover();return;}
             float rx=(x-left(t))/width(t),ry=(y-top(t))/height(t);
-            boolean merge=rx>.23f&&rx<.77f&&ry>.18f&&ry<.78f&&!held.widget()&&!held.group()&&!t.widget();
+            boolean merge=rx>.24f&&rx<.76f&&ry>.2f&&ry<.8f&&!held.widget()&&!held.group()&&!t.widget();
             boolean end=rtl()?rx<.5f:rx>.5f;
             if(hover!=t||center!=merge||(!merge&&end!=after)){
-                clearHover();hover=t;after=end;center=merge;handler.postDelayed(over,merge?440:240);
+                clearHover();hover=t;after=end;center=merge;handler.postDelayed(over,merge?440:210);
             }
         }
-        void cancelDrag(){finish(false);}
+        void cancelDrag(){
+            if(settling||offset!=0)settled();
+            finish(false);
+        }
         void finish(boolean commit){
             handler.removeCallbacks(hold);handler.removeCallbacks(flip);edge=0;
             if(dragging){
+                Tile focus=held;
                 if(commit&&moved){
-                    if(combine!=null)move(items,held,combine,false,true);
-                    else if(!sizing&&held.page!=page){
+                    if(combine!=null){move(items,held,combine,false,true);focus=combine;}
+                    else if(!sizing&&dockEnabled&&!held.widget()&&lastY>=dockTop&&dockItems.size()<MAX_PINS)held.pinned=true;
+                    else if(!sizing&&held.page!=page&&lastY<dockTop){
                         Tile last=null;
                         for(Tile a:items)if(a.page==page&&a!=held)last=a;
+                        held.pinned=false;
                         if(last!=null)move(items,held,last,true,false);
                     }
                 }else{
                     items.clear();items.addAll(before);
+                    for(Tile t:items)t.pinned=Boolean.TRUE.equals(priorPins.get(t));
                     held.w=fromW;held.h=fromH;page=fromPage;
                 }
                 clearHover();dragging=false;
                 ghost.setVisibility(GONE);ghost.setImageDrawable(null);
-                if(commit&&moved){pack(items,cols,rows);page=held.page;save();}
+                if(commit&&moved){
+                    arrange(items,cols,rows,dockEnabled);
+                    if(focus.page!=DOCK)page=focus.page;
+                    edited();
+                }
                 render(false);
                 if(commit&&!moved)options(held);
-                before.clear();
+                before.clear();priorPins.clear();
             }
-            stopped=true;swiping=false;held=null;longHeld=false;sizing=false;
-            if(refreshWaiting){refreshWaiting=false;handler.post(refresh);}
+            stopped=true;swiping=false;held=null;longHeld=false;sizing=false;scrollWidget=false;
+            flush();
         }
+        float lastY;
         @Override public boolean dispatchTouchEvent(MotionEvent ev){
-            float x=ev.getX(),y=ev.getY();
+            float x=ev.getX(),y=ev.getY();lastY=y;
             int act=ev.getActionMasked();
             if(act==MotionEvent.ACTION_DOWN){
-                x0=x; y0=y; moved=stopped=swiping=longHeld=false;
+                if(settling)settled();
+                x0=x;y0=y;moved=stopped=swiping=longHeld=scrollWidget=false;
                 held=hit(x,y);
-                sizing=held!=null && (rtl()?x-left(held)<d(23):left(held)+width(held)-x<d(23)) &&
-                        y-top(held)<d(24);
-                handler.postDelayed(hold,Math.max(340,ViewConfiguration.getLongPressTimeout()-80));
+                sizing=held!=null&&held.page!=DOCK&&(rtl()?x-left(held)<d(21):left(held)+width(held)-x<d(21))&&y-top(held)<d(22);
+                handler.postDelayed(hold,Math.max(340,ViewConfiguration.getLongPressTimeout()-65));
             }else if(act==MotionEvent.ACTION_CANCEL||act==MotionEvent.ACTION_POINTER_DOWN){
-                finish(false);return super.dispatchTouchEvent(ev);
+                stopChildren(ev);cancelDrag();return true;
             }
             if(stopped)return true;
             if(act==MotionEvent.ACTION_MOVE){
                 if(dragging){drag(x,y);return true;}
                 if(longHeld)return true;
-                if(Math.hypot(x-x0,y-y0)>slop){
+                float dx=x-x0,dy=y-y0;
+                if(!swiping&&!scrollWidget&&Math.hypot(dx,dy)>slop){
                     handler.removeCallbacks(hold);
-                    if(!swiping&&held!=null&&held.widget()&&Math.abs(y-y0)>Math.abs(x-x0))return super.dispatchTouchEvent(ev);
-                    if(!swiping){
-                        MotionEvent stop=MotionEvent.obtain(ev);stop.setAction(MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(stop);stop.recycle();
-                        swiping=true;
-                    }
+                    horizontal=Math.abs(dx)>Math.abs(dy);
+                    if(!selecting&&held!=null&&held.widget()&&!horizontal)scrollWidget=true;
+                    else{stopChildren(ev);swiping=true;}
                 }
-                if(swiping)return true;
+                if(swiping){if(horizontal)follow(dx);return true;}
             }
             if(act==MotionEvent.ACTION_UP){
                 handler.removeCallbacks(hold);
                 if(dragging||longHeld){finish(true);return true;}
                 if(swiping){
-                    if(Math.max(Math.abs(x-x0),Math.abs(y-y0))>d(48))performSwipe(x-x0,y-y0,x0);
+                    float dx=x-x0,dy=y-y0;
+                    if(Math.abs(horizontal?dx:dy)>Math.max(slop*2,d(42)))performSwipe(horizontal?dx:0,horizontal?0:dy,x0);
+                    else settle(0);
                     finish(true);return true;
                 }
-                held=null;
-                if(refreshWaiting){refreshWaiting=false;handler.post(refresh);}
+                boolean result=super.dispatchTouchEvent(ev);
+                finish(true);return result;
             }
             return super.dispatchTouchEvent(ev);
         }
     }
 
     void close(){if(sheet!=null){Dialog old=sheet;sheet=null;old.dismiss();}}
-    LinearLayout sheet(String title){
+    void previewScale(float scale){
+        desk.setPivotX(desk.getWidth()*.5f);
+        desk.setPivotY(0);
+        desk.animate().cancel();
+        desk.animate().scaleX(scale).scaleY(scale).setDuration(235)
+            .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f)).start();
+    }
+    LinearLayout sheet(String title){return sheet(title,.67f,this::settings);}
+    LinearLayout sheet(String title,float fraction,Runnable back){
         close();
         Dialog dlg=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
         sheet=dlg;
-        LinearLayout pane=line(true);pane.setBackground(box(bg,28));
-        pane.setPadding(d(16),d(10),d(16),d(16));
-        View grip=new View(this);grip.setBackground(box(muted,3));pane.addView(grip,d(32),d(4));
-        space(pane,12);
-        LinearLayout header=line(false);
-        TextView heading=label(title,21,ink);heading.setTypeface(Typeface.DEFAULT_BOLD);
-        header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView done=label(tr("تم","Done"),15,ink);done.setGravity(Gravity.CENTER);
-        done.setBackground(box(key,17)); done.setOnClickListener(v->close());header.addView(done,d(68),d(44));
-        pane.addView(header,-1,-2);space(pane,12);
+        LinearLayout pane=line(true);pane.setBackground(box(bg,30));
+        int nav=Build.VERSION.SDK_INT>=35?root.getPaddingBottom():0;
+        pane.setPadding(d(16),d(10),d(16),d(12)+nav);
+        View grip=new View(this);grip.setBackground(box(alpha(muted,126),3));pane.addView(grip,d(34),d(4));
+        space(pane,7);
+        if(!title.isEmpty()){
+            LinearLayout header=line(false);
+            if(back!=null){
+                ImageView prev=icon(rtl()?R.drawable.ic_arrow_right:R.drawable.ic_arrow_left,ink);
+                prev.setPadding(d(11),d(11),d(11),d(11));prev.setContentDescription(tr("رجوع","Back"));
+                prev.setOnClickListener(v->back.run());header.addView(prev,d(44),d(44));
+            }
+            TextView heading=label(title,20,ink);heading.setTypeface(Typeface.DEFAULT_BOLD);
+            heading.setSingleLine();heading.setEllipsize(TextUtils.TruncateAt.END);
+            heading.setPadding(d(5),0,d(4),0);
+            header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+            TextView done=button(tr("تم","Done"),this::close,true);
+            header.addView(done,d(66),d(40));pane.addView(header,-1,d(48));space(pane,9);
+        }
         ScrollView scroll=new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         LinearLayout body=line(true);scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
         pane.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         dlg.setContentView(pane);
         Window win=dlg.getWindow();
-        win.setGravity(Gravity.BOTTOM);win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        win.setGravity(Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+        win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        win.setDimAmount(.35f);
+        win.setDimAmount(.28f);
         dlg.setCanceledOnTouchOutside(true);
+        if(back!=null)dlg.setOnCancelListener(d->{
+            if(sheet==dlg&&active&&!isFinishing())back.run();
+        });
         dlg.setOnDismissListener(d->{
             if(sheet==dlg)sheet=null;
-            if(sheet==null)board.animate().scaleX(1f).scaleY(1f).setDuration(200).start();
+            if(sheet==null)previewScale(1f);
         });
         dlg.show();
-        win.setLayout(Math.min(d(520),root.getWidth()),Math.max(1,Math.round(root.getHeight()*.72f)));
-        board.animate().scaleX(.90f).scaleY(.90f).setDuration(220).start();
+        int height=desk.getHeight()>0?desk.getHeight():getResources().getDisplayMetrics().heightPixels;
+        int width=root.getWidth()>0?root.getWidth():getResources().getDisplayMetrics().widthPixels;
+        float used=Math.min(.88f,Math.max(fraction,Math.min(1f,(float)d(300)/height)));
+        win.setLayout(Math.min(d(520),width),Math.round(height*used)+nav);
+        previewScale(Math.max(.12f,1f-used-.025f));
         return body;
     }
+    TextView button(String title,Runnable action,boolean primary){
+        TextView t=label(title,14,primary?onSelected:ink);
+        t.setBackground(box(primary?selected:key,16));t.setGravity(Gravity.CENTER);
+        t.setSingleLine();t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        t.setOnClickListener(v->action.run());return t;
+    }
+    void equal(LinearLayout line,View v,int h){
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,d(h),1);
+        lp.setMargins(d(3),0,d(3),0);line.addView(v,lp);
+    }
+    void buttonRow(LinearLayout body,String[] titles,int chosenIndex,java.util.function.IntConsumer select){
+        LinearLayout choices=line(false);
+        for(int i=0;i<titles.length;i++){
+            int index=i;
+            TextView b=button(titles[i],()->select.accept(index),i==chosenIndex);
+            b.setSelected(i==chosenIndex);equal(choices,b,46);
+        }
+        body.addView(choices,-1,-2);space(body,9);
+    }
     LinearLayout row(LinearLayout l,int res,String title,String sub,Runnable onClick){
-        LinearLayout r=line(false);r.setPadding(d(15),d(12),d(15),d(12));
+        LinearLayout r=line(false);r.setPadding(d(14),d(10),d(14),d(10));
         r.setMinimumHeight(d(58));r.setBackground(box(key,18));
         if(res!=0)r.addView(icon(res,ink),d(22),d(22));
         LinearLayout texts=line(true);texts.setPadding(d(12),0,d(10),0);
         texts.addView(label(title,16,ink),-1,-2);
-        if(sub!=null){space(texts,2);texts.addView(label(sub,13,muted),-1,-2);}
+        if(sub!=null){space(texts,1);texts.addView(label(sub,13,muted),-1,-2);}
         r.addView(texts,new LinearLayout.LayoutParams(0,-2,1));
         if(onClick!=null){
-            r.addView(icon(rtl()?R.drawable.ic_arrow_left:R.drawable.ic_arrow_right,muted),d(17),d(17));
+            r.addView(icon(rtl()?R.drawable.ic_arrow_left:R.drawable.ic_arrow_right,muted),d(16),d(16));
             r.setOnClickListener(v->onClick.run());
-            r.setForeground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x356e7782),null,box(Color.WHITE,18)));
+            r.setForeground(new RippleDrawable(android.content.res.ColorStateList.valueOf(alpha(selected,54)),null,box(Color.WHITE,18)));
         }
-        l.addView(r,-1,-2);space(l,7);
-        return r;
+        l.addView(r,-1,-2);space(l,6);return r;
     }
     void section(LinearLayout l,String title){
-        space(l,8);TextView t=label(title,14,muted);t.setPadding(d(6),0,0,d(8));l.addView(t,-1,-2);
+        space(l,9);TextView t=label(title,14,muted);
+        t.setPadding(d(5),0,d(5),d(9));l.addView(t,-1,-2);
+    }
+    void toggle(LinearLayout l,int res,String title,String id,boolean fallback,Runnable onChange){
+        LinearLayout r=row(l,res,title,null,null);
+        Switch tick=new Switch(this);tick.setChecked(prefs.getBoolean(id,fallback));
+        tick.setContentDescription(title);
+        tick.setThumbTintList(android.content.res.ColorStateList.valueOf(ink));
+        tick.setTrackTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{alpha(selected,190),alpha(muted,60)}));
+        tick.setOnCheckedChangeListener((v,value)->{
+            prefs.edit().putBoolean(id,value).apply();onChange.run();
+        });
+        r.setOnClickListener(v->tick.toggle());r.addView(tick,-2,d(40));
     }
     String direction(int code){return code==UP?tr("سحب للأعلى","Swipe up"):code==LEFT?tr("سحب لليسار","Swipe left"):tr("سحب لليمين","Swipe right");}
     String downLabel(int mode){
         if(mode==0)return tr("بحث التطبيقات والويب","Apps and web search");
-        return mode==1?tr("اليمين للإعدادات السريعة واليسار للإشعارات","Right for quick settings, left for notifications"):
-                tr("اليمين للإشعارات واليسار للإعدادات السريعة","Right for notifications, left for quick settings");
+        return mode==1?tr("يمين للإعدادات السريعة، يسار للإشعارات","Right for quick settings, left for notifications"):
+                tr("يمين للإشعارات، يسار للإعدادات السريعة","Right for notifications, left for quick settings");
     }
+    void refreshGrid(){dimensions();render(false);}
     void settings(){
-        LinearLayout l=sheet(tr("إعدادات سول","Soul settings"));
-        row(l,R.drawable.ic_shapes,tr("الودجات","Widgets"),tr("حسب التطبيق","Grouped by app"),this::widgets);
-        row(l,R.drawable.ic_home_line,tr("الشاشة الرئيسية الافتراضية","Default home"),"Soul Launcher",()->{close();defaultHome(true);});
-        row(l,R.drawable.ic_clock,tr("ترتيب حسب الاستخدام","Sort by usage"),
-                tr("يرتّب الأيقونات المنفردة مرّة واحدة ويُبقي المجموعات","Reorder individual apps once, keeping folders"),()->{
-            if(access()){close();reload(true);return;}
-            LinearLayout help=sheet(tr("إحصائيات الاستخدام","Usage access"));
-            section(help,tr("يستخدم سول مدة تشغيل التطبيقات خلال آخر ٢٨ يوماً على الجهاز فقط. تقدر تترك الإذن مغلق وتحتفظ بترتيبك.",
-                "Soul uses the last 28 days of app use on this phone only. You can keep your layout without granting access."));
-            row(help,R.drawable.ic_clock,tr("فتح صلاحية الاستخدام","Open usage access"),null,()->{
-                close();try{startActivityForResult(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),USAGE);}
-                catch(RuntimeException e){tell(tr("الخيار غير متاح","Usage settings unavailable"));}
-            });
+        if(selecting){selectionMenu();return;}
+        LinearLayout l=sheet(tr("إعدادات سول","Soul settings"),.57f,null);
+        LinearLayout quick=line(false);
+        quickAction(quick,R.drawable.ic_shapes,tr("ودجات","Widgets"),this::widgets);
+        quickAction(quick,R.drawable.ic_check,tr("تحديد","Select"),()->startSelection(null));
+        quickAction(quick,R.drawable.ic_palette,tr("المظهر","Appearance"),this::appearance);
+        l.addView(quick,-1,-2);space(l,13);
+        row(l,R.drawable.ic_menu,tr("الشبكة والأيقونات","Grid & icons"),dimensionsText(),this::gridMenu);
+        row(l,R.drawable.ic_hand,tr("إيماءات السحب","Gestures"),null,this::gestures);
+        row(l,R.drawable.ic_clock,tr("ترتيب التطبيقات","Arrange apps"),null,this::sorting);
+        row(l,R.drawable.ic_home_line,tr("المشغّل الافتراضي","Default home"),null,()->{close();defaultHome(true);});
+    }
+    void quickAction(LinearLayout l,int res,String text,Runnable action){
+        LinearLayout v=line(true);v.setGravity(Gravity.CENTER);
+        v.setBackground(box(key,20));v.addView(icon(res,ink),d(24),d(24));space(v,6);
+        TextView label=label(text,13,ink);label.setGravity(Gravity.CENTER);v.addView(label,-1,-2);
+        v.setOnClickListener(x->action.run());equal(l,v,78);
+    }
+    String dimensionsText(){return prefs.getInt("cols",5)+" × "+prefs.getInt("rows",7)+"    ·    "+prefs.getInt("icon",84)+"%";}
+    void gridMenu(){
+        LinearLayout l=sheet(tr("الشبكة والأيقونات","Grid & icons"),.63f,this::settings);
+        stepper(l,tr("الأعمدة","Columns"),"cols",5,3,6,1);
+        stepper(l,tr("الصفوف","Rows"),"rows",7,4,10,1);
+        stepper(l,tr("حجم الأيقونات","Icon size"),"icon",84,60,100,4);
+        space(l,6);
+        toggle(l,R.drawable.ic_menu,tr("أسماء التطبيقات","App labels"),"labels",false,this::refreshGrid);
+        toggle(l,R.drawable.ic_home_line,tr("الدوك السفلي","Bottom dock"),"dock",false,()->{
+            if(prefs.getBoolean("dock",false)&&!prefs.getBoolean("seeded",false)&&!items.isEmpty()){
+                seedDock(items);prefs.edit().putBoolean("seeded",true).apply();
+            }
+            refreshGrid();save();
         });
-        section(l,tr("الإيماءات • الصفحات أولاً","Gestures · pages first"));
+        section(l,tr("اضغط مطوّلاً على أيقونة لتثبيتها أو تغيير مساحتها.","Hold an icon to pin it or change its footprint."));
+    }
+    void stepper(LinearLayout body,String name,String id,int initial,int min,int max,int step){
+        LinearLayout r=line(false);r.setBackground(box(key,18));r.setPadding(d(15),d(5),d(8),d(5));
+        r.addView(label(name,15,ink),new LinearLayout.LayoutParams(0,-2,1));
+        TextView value=label("",16,ink);value.setGravity(Gravity.CENTER);
+        Runnable update=()->value.setText(String.valueOf(prefs.getInt(id,initial))+(id.equals("icon")?"%":""));
+        update.run();
+        for(int delta:new int[]{-step,step}){
+            TextView b=button(delta<0?"−":"+",()->{
+                int n=Math.max(min,Math.min(max,prefs.getInt(id,initial)+delta));
+                prefs.edit().putInt(id,n).apply();update.run();refreshGrid();
+            },false);
+            b.setTextSize(22);b.setBackground(box(alpha(ink,20),14));
+            b.setContentDescription(name+(delta<0?" −":" +"));
+            r.addView(b,d(44),d(44));if(delta<0)r.addView(value,d(58),d(44));
+        }
+        body.addView(r,-1,-2);space(body,6);
+    }
+    void appearance(){
+        LinearLayout l=sheet(tr("المظهر","Appearance"),.64f,this::settings);
+        toggle(l,R.drawable.ic_home_line,tr("خلفية الهاتف","Phone wallpaper"),"wallpaper",true,()->{palette();render(false);});
+        row(l,R.drawable.ic_palette,tr("تغيير الخلفية","Change wallpaper"),null,()->{
+            prefs.edit().putBoolean("wallpaper",true).apply();palette();close();render(false);
+            try{startActivity(new Intent(Intent.ACTION_SET_WALLPAPER));}
+            catch(RuntimeException ex){tell(tr("غيّر الخلفية من إعدادات الهاتف","Change the wallpaper in phone settings"));}
+        });
+        section(l,tr("ألوان سول كيبورد","Soul Keyboard colors"));
+        String[] names=ar?new String[]{"أسود","فضّي","حبر","فيروزي","أسود وذهبي","عنّابي"}
+                          :new String[]{"Pure Black","Silver","Inkwell","Turquoise","Black & Gold","Burgundy"};
+        for(int i=0;i<colors.length;i+=3){
+            LinearLayout group=line(false);
+            for(int j=i;j<i+3;j++){
+                int index=j;int[] scheme=colors[j];
+                LinearLayout sample=line(true);sample.setGravity(Gravity.CENTER);
+                GradientDrawable border=box(scheme[0],19);
+                border.setStroke(d(index==tone?2:1),index==tone?ink:alpha(muted,100));
+                sample.setBackground(border);
+                LinearLayout swatches=line(false);
+                for(int color:new int[]{scheme[1],scheme[3],scheme[4]}){
+                    View v=new View(this);v.setBackground(box(color,7));swatches.addView(v,d(19),d(23));
+                    swatches.addView(new Space(this),d(2),1);
+                }
+                sample.addView(swatches);space(sample,6);sample.addView(label(names[index],12,scheme[2]));
+                sample.setOnClickListener(v->{prefs.edit().putString("theme",tones[index]).apply();palette();render(false);appearance();});
+                equal(group,sample,85);
+            }
+            l.addView(group,-1,-2);space(l,7);
+        }
+        row(l,R.drawable.ic_undo_2,tr("اتباع مظهر النظام","Follow system theme"),null,()->{
+            prefs.edit().putString("theme","auto").apply();palette();render(false);appearance();
+        });
+    }
+    void usageSheet(){
+        LinearLayout help=sheet(tr("الترتيب حسب الاستخدام","Sort by usage"),.47f,null);
+        section(help,tr("يساعد إذن الاستخدام على ترتيب التطبيقات الأكثر استخداماً في الأسفل. تبقى بيانات آخر ٢٨ يوماً على هاتفك. تقدر تتخطى الإذن وتغيّر الترتيب بأي وقت.",
+            "Usage access puts your most-used apps near the bottom. The last 28 days of activity stay on this device. You can skip this step."));
+        row(help,R.drawable.ic_clock,tr("فتح صلاحية الاستخدام","Open usage access"),null,()->{
+            close();try{startActivityForResult(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),USAGE);}
+            catch(RuntimeException e){tell(tr("الخيار غير متاح","Usage settings unavailable"));}
+        });
+        row(help,R.drawable.ic_check,tr("الاحتفاظ بالترتيب الحالي","Keep current order"),null,this::close);
+    }
+    void sorting(){
+        LinearLayout l=sheet(tr("ترتيب التطبيقات","Arrange apps"),.49f,this::settings);
+        row(l,R.drawable.ic_clock,tr("حسب الاستخدام","By usage"),null,()->{
+            if(access()){close();reload(true);}else usageSheet();
+        });
+        row(l,R.drawable.ic_menu,tr("حسب الاسم","Alphabetical"),null,()->{
+            List<Tile> order=new ArrayList<>();
+            for(Tile t:items)if(!t.widget()&&!t.group()&&!t.pinned)order.add(t);
+            alphabetize(order);close();page=0;edited();render(true);
+        });
+        row(l,R.drawable.ic_check,tr("تحديد عدة تطبيقات","Select multiple apps"),null,()->startSelection(null));
+        section(l,tr("تبقى المجموعات والودجات والدوك بمكانها.","Folders, widgets and pinned apps keep their places in the order."));
+    }
+    void gestures(){
+        LinearLayout l=sheet(tr("إيماءات السحب","Gestures"),.66f,this::settings);
         for(int action:new int[]{RIGHT,LEFT,UP}){
             Entry e=apps.get(prefs.getString("direction"+action,""));
             row(l,action==RIGHT?R.drawable.ic_arrow_right:action==LEFT?R.drawable.ic_arrow_left:R.drawable.ic_arrow_up,
                 direction(action),e==null?tr("اختيار تطبيق","Choose app"):e.name,()->pick(action));
         }
         row(l,R.drawable.ic_arrow_down,tr("سحب للأسفل","Swipe down"),downLabel(prefs.getInt("down",0)),()->{
-            LinearLayout options=sheet(tr("سحب للأسفل","Swipe down"));
-            for(int n:new int[]{0,1,2})row(options,n==0?R.drawable.ic_search:R.drawable.ic_swap,downLabel(n),null,()->{
-                prefs.edit().putInt("down",n).apply();if(n==0)settings();else panelSettings();
+            LinearLayout options=sheet(tr("سحب للأسفل","Swipe down"),.48f,this::gestures);
+            for(int n:new int[]{0,1,2})row(options,n==prefs.getInt("down",0)?R.drawable.ic_check:R.drawable.ic_swap,downLabel(n),null,()->{
+                prefs.edit().putInt("down",n).apply();if(n==0)gestures();else panelSettings();
             });
         });
-        section(l,tr("المظهر","Appearance"));
-        row(l,R.drawable.ic_palette,tr("ألوان سول","Soul colors"),tr("النظام، أسود أو فضّي","System, Pure Black or Silver"),()->{
-            LinearLayout styles=sheet(tr("ألوان سول","Soul colors"));
-            for(String style:new String[]{"auto","black","silver"})
-                row(styles,prefs.getString("theme","auto").equals(style)?R.drawable.ic_check:R.drawable.ic_palette,
-                    style.equals("auto")?tr("النظام","System"):style.equals("black")?tr("أسود","Pure Black"):tr("فضّي","Silver"),null,()->{
-                        prefs.edit().putString("theme",style).apply();palette();root.setBackgroundColor(bg);render(false);settings();
-                    });
-        });
-        section(l,tr("اضغط مطوّلاً للتعديل، أو اسحب من الزاوية العلوية الخارجية لتغيير الحجم بعد الضغط المطوّل.",
-                "Hold a tile to edit. Hold its top end corner and drag to resize."));
+        toggle(l,R.drawable.ic_swap,tr("عكس اتجاه الصفحات","Reverse page direction"),"mirror",false,()->render(false));
+        section(l,tr("السحبة تنقلك للصفحة المجاورة. إذا وصلت للنهاية، السحبة التالية تفتح التطبيق.","Swipes turn pages first. Swipe again at the end to open your shortcut."));
     }
     void panelSettings(){
-        LinearLayout l=sheet(tr("فتح لوحات النظام","System panels"));
+        LinearLayout l=sheet(tr("فتح لوحات النظام","System panels"),.47f,this::gestures);
         section(l,getString(R.string.panel));
         row(l,R.drawable.ic_hand,tr("إعدادات تسهيل الاستخدام","Accessibility settings"),null,()->{close();openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS);});
         row(l,R.drawable.ic_search,tr("استخدام البحث بدلاً منها","Use search instead"),null,()->{prefs.edit().putInt("down",0).apply();close();});
     }
     void pick(int action){appList(action);}
     void search(){appList(SEARCH);}
-    String norm(String s){
-        return s.trim().toLowerCase(Locale.ROOT).replace('أ','ا').replace('إ','ا').replace('آ','ا').replace('ى','ي')
-            .replaceAll("[\\u064B-\\u065F\\u0640]","");
-    }
     void appList(int action){
         boolean search=action==SEARCH;
-        LinearLayout box=sheet(search?tr("البحث","Search"):direction(action));
+        LinearLayout body=sheet(search?tr("بحث","Search"):direction(action),.76f,search?null:this::gestures);
+        ScrollView scroll=(ScrollView)body.getParent();
+        LinearLayout pane=(LinearLayout)scroll.getParent();
+        pane.removeView(scroll);
         EditText field=new EditText(this);field.setSingleLine();field.setTextColor(ink);field.setHintTextColor(muted);
-        field.setHint(search?tr("تطبيق أو بحث على الويب","App or web search"):tr("اسم التطبيق","App name"));
+        field.setHint(search?tr("ابحث عن تطبيق أو في الويب","App or web search"):tr("اسم التطبيق","App name"));
         field.setBackground(box(key,18));field.setPadding(d(16),0,d(16),0);
         field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        box.addView(field,-1,d(54));space(box,8);
-        if(!search)row(box,R.drawable.ic_undo_2,tr("إلغاء التعيين","Unassign"),null,()->{prefs.edit().remove("direction"+action).apply();settings();});
-        LinearLayout results=line(true);box.addView(results,-1,-2);
+        pane.addView(field,-1,d(54));space(pane,8);
+        if(!search)row(pane,R.drawable.ic_undo_2,tr("إلغاء الاختصار","Unassign"),null,()->{
+            prefs.edit().remove("direction"+action).apply();gestures();
+        });
+        ListView list=new ListView(this);
+        list.setDivider(null);list.setVerticalScrollBarEnabled(false);
+        pane.addView(list,new LinearLayout.LayoutParams(-1,0,1));
         ArrayList<Entry> matches=new ArrayList<>();
-        Runnable update=()->{
-            results.removeAllViews();matches.clear();String q=norm(field.getText().toString());
-            for(Entry e:apps.values())if(norm(e.name).contains(q)||e.pkg.toLowerCase(Locale.ROOT).contains(q))matches.add(e);
-            if(matches.isEmpty()&&search&&!q.isEmpty())row(results,R.drawable.ic_search,tr("البحث في المتصفح","Search the web"),field.getText().toString(),()->web(field.getText().toString()));
-            for(Entry e:matches){
-                LinearLayout r=row(results,0,e.name,null,()->{
-                    if(search)launch(e.id);
-                    else{prefs.edit().putString("direction"+action,e.id).apply();settings();}
-                });
-                ImageView im=new ImageView(this);im.setImageDrawable(image(e));r.addView(im,0,new LinearLayout.LayoutParams(d(32),d(32)));
+        BaseAdapter adapter=new BaseAdapter(){
+            public int getCount(){return matches.size();}
+            public Entry getItem(int n){return matches.get(n);}
+            public long getItemId(int n){return n;}
+            public View getView(int n,View convert,ViewGroup parent){
+                LinearLayout r=(LinearLayout)convert;
+                if(r==null){
+                    r=line(false);r.setPadding(d(10),d(10),d(10),d(10));
+                    r.addView(new ImageView(Home.this),d(38),d(38));
+                    TextView name=label("",16,ink);name.setPadding(d(14),0,d(14),0);
+                    r.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+                }
+                Entry e=getItem(n);
+                ImageView im=(ImageView)r.getChildAt(0);
+                TextView name=(TextView)r.getChildAt(1);
+                im.clearColorFilter();
+                if(e!=null){artwork.load(im,e,false);name.setText(e.name);}
+                else{
+                    im.setTag(null);im.setImageResource(R.drawable.ic_search);im.setColorFilter(ink);
+                    name.setText(tr("البحث في الويب","Search the web"));
+                }
+                return r;
             }
         };
+        list.setAdapter(adapter);
+        Runnable update=()->{
+            String q=normalize(field.getText().toString());
+            matches.clear();
+            for(Entry e:apps.values())if(e.search.contains(q))matches.add(e);
+            if(search&&matches.isEmpty()&&!q.isEmpty())matches.add(null);
+            adapter.notifyDataSetChanged();list.setSelection(0);
+        };
+        java.util.function.IntConsumer choose=n->{
+            if(n<0||n>=matches.size())return;
+            Entry e=matches.get(n);
+            if(e==null)web(field.getText().toString());
+            else if(search)launch(e.id);
+            else{prefs.edit().putString("direction"+action,e.id).apply();gestures();}
+        };
+        list.setOnItemClickListener((p,v,i,id)->choose.accept(i));
         field.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             public void onTextChanged(CharSequence s,int start,int before,int count){}
             public void afterTextChanged(Editable s){update.run();}
         });
         field.setOnEditorActionListener((v,id,ev)->{
-            if(ev!=null && ev.getAction()!=KeyEvent.ACTION_DOWN)return true;
-            String q=field.getText().toString().trim();if(q.isEmpty())return true;
-            if(matches.isEmpty()){if(search)web(q);}
-            else if(search)launch(matches.get(0).id);
-            else {prefs.edit().putString("direction"+action,matches.get(0).id).apply();settings();}
+            if((ev==null||ev.getAction()==KeyEvent.ACTION_DOWN)&&!field.getText().toString().trim().isEmpty())choose.accept(0);
             return true;
         });
         update.run();
-        if(search){field.requestFocus();field.post(()->getSystemService(InputMethodManager.class).showSoftInput(field,InputMethodManager.SHOW_IMPLICIT));}
+        field.requestFocus();
+        sheet.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        field.post(()->getSystemService(InputMethodManager.class).showSoftInput(field,InputMethodManager.SHOW_IMPLICIT));
     }
     void web(String text){
         if(text.trim().isEmpty())return;
@@ -714,42 +1153,133 @@ public final class Home extends Activity {
         catch(RuntimeException e){tell(tr("لم يتم العثور على متصفح","No browser available"));}
     }
     void folder(Tile group){
-        LinearLayout l=sheet("");
+        LinearLayout l=sheet("",Math.min(.68f,.09f+.145f*((group.apps.size()+2)/3)),null);
         GridLayout grid=new GridLayout(this);grid.setColumnCount(3);l.addView(grid,-1,-2);
         int w=(Math.min(d(520),root.getWidth())-d(36))/3;
         for(String id:new ArrayList<>(group.apps)){
             View v=appView(new Tile(id),w,d(98));
             v.setOnLongClickListener(a->{
                 group.apps.remove(id);items.add(items.indexOf(group)+1,new Tile(id));
-                close();save();render(true);return true;
+                close();edited();render(true);return true;
             });
             grid.addView(v,w,d(98));
         }
     }
+    void startSelection(Tile t){
+        close();selecting=true;chosen.clear();placing=0;
+        if(t!=null)chosen.add(t);
+        selectionBar();refreshGrid();
+    }
+    void selectionBar(){
+        commands.removeAllViews();commands.setBackground(box(bg,20));commands.setPadding(d(6),0,d(6),0);
+        commands.setVisibility(View.VISIBLE);
+        equal(commands,button(tr("إلغاء","Cancel"),this::endSelection,false),46);
+        String count=placing==0?tr("المحدد ","Selected ")+chosen.size():
+                (placing<0?tr("اضغط قبل","Before…"):tr("اضغط بعد","After…"));
+        TextView info=label(count,14,ink);info.setGravity(Gravity.CENTER);equal(commands,info,46);
+        equal(commands,button(tr("خيارات","Options"),this::selectionMenu,true),46);
+    }
+    void endSelection(){
+        close();selecting=false;placing=0;chosen.clear();commands.setVisibility(View.GONE);
+        refreshGrid();board.flush();
+    }
+    void select(Tile t){
+        if(placing!=0){
+            if(chosen.contains(t)||t.page==DOCK){tell(tr("اختر مكاناً آخر في الشبكة","Choose another grid tile"));return;}
+            for(Tile a:chosen)a.pinned=false;
+            place(items,chosen,t,placing>0);
+            completeAction(chosen.iterator().next());return;
+        }
+        if(!chosen.add(t))chosen.remove(t);
+        selectionBar();render(false);
+    }
+    void completeAction(Tile target){
+        edited();endSelection();
+        if(target!=null&&target.page!=DOCK&&target.page!=page){page=target.page;render(false);}
+    }
+    void alphabetize(Collection<Tile> selectedTiles){
+        Collator collator=Collator.getInstance();
+        List<Tile> sorted=new ArrayList<>(selectedTiles);
+        sorted.sort((a,b)->{
+            Entry x=apps.get(a.apps.get(0)),y=apps.get(b.apps.get(0));
+            return collator.compare(x==null?"":x.name,y==null?"":y.name);
+        });
+        ArrayList<Integer> positions=new ArrayList<>();
+        for(int i=0;i<items.size();i++)if(selectedTiles.contains(items.get(i)))positions.add(i);
+        for(int i=0;i<positions.size();i++)items.set(positions.get(i),sorted.get(i));
+    }
+    void selectionMenu(){
+        LinearLayout l=sheet(tr("ترتيب المحدد","Arrange selection"),.59f,null);
+        row(l,R.drawable.ic_check,tr("تحديد تطبيقات الصفحة","Select apps on page"),null,()->{
+            for(Tile t:items)if(t.page==page&&!t.widget())chosen.add(t);
+            placing=0;close();selectionBar();render(false);
+        });
+        if(chosen.isEmpty())return;
+        boolean canGroup=chosen.size()>=2;
+        for(Tile t:chosen)if(t.widget())canGroup=false;
+        if(canGroup){
+            row(l,R.drawable.ic_shapes,tr("جمع بمجلد","Group into folder"),null,()->completeAction(combine(items,chosen)));
+            row(l,R.drawable.ic_menu,tr("ترتيب المحدد أبجدياً","Sort selected by name"),null,()->{
+                alphabetize(chosen);completeAction(null);
+            });
+        }
+        row(l,R.drawable.ic_swap,tr("نقل بجانب تطبيق","Move next to an app"),tr("اختر الجهة، ثم اضغط على موقع بالشبكة","Choose a side, then tap a grid tile"),null);
+        buttonRow(l,new String[]{tr("قبله","Before"),tr("بعده","After")},-1,i->{
+            placing=i==0?-1:1;close();selectionBar();
+        });
+        buttonRow(l,new String[]{tr("إلى البداية","To start"),tr("إلى النهاية","To end")},-1,i->{
+            List<Tile> group=new ArrayList<>();
+            for(Tile t:items)if(chosen.contains(t)){t.pinned=false;group.add(t);}
+            items.removeAll(group);items.addAll(i==0?0:items.size(),group);
+            completeAction(group.get(0));
+        });
+    }
     void options(Tile a){
         if(!items.contains(a))return;
         Entry e=a.apps.isEmpty()?null:apps.get(a.apps.get(0));
-        LinearLayout l=sheet(a.widget()?tr("حجم الودجت","Widget size"):a.group()?"":e==null?"":e.name);
-        TextView count=label(a.w+" × "+a.h,23,ink);count.setGravity(Gravity.CENTER);l.addView(count,-1,d(50));
-        for(boolean horizontal:new boolean[]{true,false}){
-            LinearLayout r=line(false);
-            r.addView(label(horizontal?tr("العرض","Width"):tr("الارتفاع","Height"),16,ink),new LinearLayout.LayoutParams(0,-2,1));
-            for(int sign:new int[]{-1,1}){
-                TextView b=label(sign<0?"−":"+",23,ink);b.setGravity(Gravity.CENTER);b.setBackground(box(key,18));
-                b.setOnClickListener(v->{resize(a,a.w+(horizontal?sign:0),a.h+(horizontal?0:sign));save();count.setText(a.w+" × "+a.h);});
-                r.addView(b,d(64),d(48));r.addView(new Space(this),d(6),1);
+        LinearLayout l=sheet(a.widget()?tr("حجم الودجت","Widget size"):a.group()?tr("تعديل المجموعة","Edit folder"):e==null?tr("تعديل","Edit"):e.name,.56f,null);
+        if(a.page!=DOCK){
+            TextView count=label(a.w+" × "+a.h,20,ink);count.setGravity(Gravity.CENTER);l.addView(count,-1,d(38));
+            Runnable update=()->{
+                edited();
+                count.setText(String.format(Locale.ROOT,"%d × %d",a.w,a.h));
+            };
+            if(!a.widget())buttonRow(l,new String[]{"1 × 1","2 × 1","1 × 2","2 × 2"},-1,i->{
+                resize(a,1+i%2,1+i/2);update.run();
+            });
+            for(boolean horizontal:new boolean[]{true,false}){
+                LinearLayout r=line(false);
+                String axis=horizontal?tr("العرض","Width"):tr("الارتفاع","Height");
+                r.addView(label(axis,16,ink),new LinearLayout.LayoutParams(0,-2,1));
+                for(int sign:new int[]{-1,1}){
+                    TextView b=button(sign<0?"−":"+",()->{
+                        resize(a,a.w+(horizontal?sign:0),a.h+(horizontal?0:sign));update.run();
+                    },false);
+                    b.setTextSize(21);b.setContentDescription(axis+(sign<0?" −":" +"));
+                    r.addView(b,d(62),d(44));r.addView(new Space(this),d(6),1);
+                }
+                l.addView(r,-1,d(50));
             }
-            l.addView(r,-1,d(60));
+            space(l,6);
         }
-        section(l,tr("للنقل اسحب بعد الضغط المطول. انتظر فوق منتصف الأيقونة للتجميع أو عند طرفها لإفساح مكان.",
-                    "Hold and drag to move. Pause over the center to group or at the edge to insert."));
         if(a.widget())row(l,R.drawable.ic_undo_2,tr("إزالة الودجت","Remove widget"),null,()->{
-            items.remove(a);hosts.remove(a.widget);release(a.widget);close();save();render(true);
+            items.remove(a);hosts.remove(a.widget);release(a.widget);close();edited();render(true);
         });
+        if(a.group())row(l,R.drawable.ic_shapes,tr("فك المجموعة","Ungroup"),null,()->{
+            split(items,a);edited();close();render(true);
+        });
+        if(dockEnabled&&!a.widget())row(l,R.drawable.ic_home_line,a.pinned?tr("إرجاع للشبكة","Move to grid"):tr("تثبيت بالدوك","Pin to dock"),null,()->{
+            if(!a.pinned&&dockItems.size()>=MAX_PINS){
+                tell(tr("الدوك ممتلئ. اسحب الأيقونة لطرف أيقونة مثبتة لتبديلها.","Dock full. Drag to the edge of a pinned icon to replace it."));return;
+            }
+            a.pinned=!a.pinned;close();edited();render(false);
+            if(!a.pinned&&page!=a.page){page=a.page;render(false);}
+        });
+        row(l,R.drawable.ic_check,tr("تحديد عدة عناصر","Select multiple"),null,()->startSelection(a));
         row(l,R.drawable.ic_settings,tr("إعدادات سول","Soul settings"),null,this::settings);
+        section(l,tr("اسحب من الزاوية العلوية بعد الضغط المطوّل لتغيير الحجم. توقّف في الوسط للتجميع أو عند الطرف لإفساح مكان.",
+                "Hold an upper end corner to resize. Hover over the center to group or the edge to insert."));
     }
-
-    int cells(int pixels,int cell){return Math.max(1,(pixels+d(10)+cell-1)/cell);}
     int span(AppWidgetProviderInfo info,boolean x){
         int target=0;
         if(Build.VERSION.SDK_INT>=31)target=x?info.targetCellWidth:info.targetCellHeight;
@@ -757,53 +1287,45 @@ public final class Home extends Activity {
         return clamp(target,x?cols:rows);
     }
     int limit(AppWidgetProviderInfo p,boolean x,int proposed,int original){
-        int grid=x?cols:rows, step=x?cw:ch;
-        if((p.resizeMode & (x?AppWidgetProviderInfo.RESIZE_HORIZONTAL:AppWidgetProviderInfo.RESIZE_VERTICAL))==0)return original;
         int minPx=x?p.minResizeWidth:p.minResizeHeight;
         if(minPx<=0)minPx=x?p.minWidth:p.minHeight;
-        int min=Math.min(span(p,x),clamp(cells(minPx,step),grid));
         int maxPx=Build.VERSION.SDK_INT>=31?(x?p.maxResizeWidth:p.maxResizeHeight):0;
-        int max=maxPx<=0?grid:clamp((maxPx+d(10))/step,grid);
-        return Math.max(min,Math.min(max,proposed));
+        boolean resizable=(p.resizeMode&(x?AppWidgetProviderInfo.RESIZE_HORIZONTAL:AppWidgetProviderInfo.RESIZE_VERTICAL))!=0;
+        return widgetSpan(proposed,original,x?cols:rows,x?cw:ch,minPx,maxPx,resizable);
+    }
+    AppWidgetProviderInfo widgetInfo(int id){
+        try{return wm.getAppWidgetInfo(id);}catch(RuntimeException ignored){return null;}
     }
     void resize(Tile t,int w,int h){
         if(t.widget()){
-            AppWidgetProviderInfo p=wm.getAppWidgetInfo(t.widget);if(p==null)return;
+            AppWidgetProviderInfo p=widgetInfo(t.widget);if(p==null)return;
             w=limit(p,true,w,t.w);h=limit(p,false,h,t.h);
-        }else{w=clamp(w,Math.min(3,cols));h=clamp(h,Math.min(3,rows));}
+        }else{w=clamp(w,cols);h=clamp(h,rows);}
         if(w==t.w&&h==t.h)return;
-        t.w=w;t.h=h;pack(items,cols,rows);page=t.page;
+        t.w=w;t.h=h;arrange(items,cols,rows,dockEnabled);page=Math.max(0,t.page);
         render(true);
+        if(board.sizing)board.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
     }
     View widgetView(Tile t,int w,int h){
-        FrameLayout frame=new FrameLayout(this);int m=d(5);
-        AppWidgetProviderInfo p=wm.getAppWidgetInfo(t.widget);
+        AppWidgetProviderInfo p=widgetInfo(t.widget);
         if(p!=null)try{
-            AppWidgetHostView v=hosts.get(t.widget);
-            if(v==null){v=host.createView(this,t.widget,p);hosts.put(t.widget,v);}
+            WidgetHost.FullView v=(WidgetHost.FullView)hosts.get(t.widget);
+            if(v==null){v=(WidgetHost.FullView)host.createView(this,t.widget,p);hosts.put(t.widget,v);}
             if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);
-            v.setBackground(box(Color.TRANSPARENT,23));
-            v.setOutlineProvider(new ViewOutlineProvider(){
-                public void getOutline(View view,Outline outline){
-                    outline.setRoundRect(0,0,view.getWidth(),view.getHeight(),d(23));outline.setAlpha(1f);
-                }
-            });
-            v.setClipToOutline(true);
-            int dw=Math.max(1,Math.round((w-2*m)/density)),dh=Math.max(1,Math.round((h-2*m)/density));
-            if(Build.VERSION.SDK_INT>=31)v.updateAppWidgetSize(new Bundle(),Collections.singletonList(new android.util.SizeF(dw,dh)));
-            else v.updateAppWidgetSize(new Bundle(),dw,dh,dw,dh);
-            frame.addView(v,new FrameLayout.LayoutParams(Math.max(1,w-2*m),Math.max(1,h-2*m),Gravity.CENTER));
-            return frame;
+            v.setContentDescription(p.loadLabel(pm));
+            v.sendSize(w,h);return v;
         }catch(RuntimeException ignored){}
         TextView fallback=label(tr("الودجت غير متاح","Widget unavailable"),14,ink);
-        fallback.setBackground(box(key,22));fallback.setGravity(Gravity.CENTER);
-        fallback.setOnClickListener(v->options(t));frame.addView(fallback,-1,-1);
-        return frame;
+        fallback.setBackground(box(key,23));fallback.setGravity(Gravity.CENTER);
+        fallback.setOnClickListener(v->options(t));return fallback;
     }
     void widgets(){
         LinearLayout body=sheet(tr("الودجات","Widgets"));
         TreeMap<String,ArrayList<AppWidgetProviderInfo>> groups=new TreeMap<>(Collator.getInstance());
-        for(AppWidgetProviderInfo p:wm.getInstalledProviders()){
+        List<AppWidgetProviderInfo> providers;
+        try{providers=wm.getInstalledProviders();}
+        catch(RuntimeException ex){providers=Collections.emptyList();}
+        for(AppWidgetProviderInfo p:providers){
             if((p.widgetCategory & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN)==0)continue;
             String name=p.provider.getPackageName();
             try{name=pm.getApplicationLabel(pm.getApplicationInfo(p.provider.getPackageName(),0)).toString();}catch(Exception ignored){}
@@ -821,28 +1343,34 @@ public final class Home extends Activity {
         }
     }
     void widgetGroup(String name,ArrayList<AppWidgetProviderInfo> examples){
-        LinearLayout list=sheet(name);
-        row(list,R.drawable.ic_shapes,tr("كل التطبيقات","All apps"),null,this::widgets);
+        LinearLayout list=sheet(name,.71f,this::widgets);
+
         for(AppWidgetProviderInfo p:examples){
             int a=span(p,true),b=span(p,false);
-            String title=p.loadLabel(pm);
+            String title=p.provider.getShortClassName();
+            try{title=p.loadLabel(pm);}catch(RuntimeException ignored){}
             LinearLayout card=line(true);card.setPadding(d(12),d(12),d(12),d(12));card.setBackground(box(key,22));
             card.addView(label(title+"  ·  "+a+" × "+b,16,ink),-1,-2);space(card,10);
-            int width=Math.min(Math.min(d(460),root.getWidth()-d(60)),a*d(83));
-            int height=Math.min(d(205),Math.max(d(68),b*d(74)));
+            float ratio=Math.min(1f,Math.min((Math.min(d(520),root.getWidth())-d(60))/(float)(a*cw),d(260)/(float)(b*ch)));
+            int width=Math.max(1,Math.round(a*cw*ratio));
+            int height=Math.max(1,Math.round(b*ch*ratio));
             FrameLayout preview=new FrameLayout(this);preview.setBackground(box(bg,18));preview.setClipToOutline(true);
             View example=null;
-            if(Build.VERSION.SDK_INT>=31&&p.previewLayout!=0)try{
+            if(Build.VERSION.SDK_INT>=35)try{
+                RemoteViews generated=wm.getWidgetPreview(p.provider,p.getProfile(),AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN);
+                if(generated!=null)example=generated.apply(this,preview);
+            }catch(RuntimeException ignored){}
+            if(example==null&&Build.VERSION.SDK_INT>=31&&p.previewLayout!=0)try{
                 example=new RemoteViews(p.provider.getPackageName(),p.previewLayout).apply(this,preview);
             }catch(RuntimeException ignored){}
             if(example==null){
                 ImageView im=new ImageView(this);im.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                im.setPadding(d(7),d(7),d(7),d(7));
+                im.setAdjustViewBounds(true);
                 Drawable img=null;
                 try{img=p.loadPreviewImage(this,0);}catch(RuntimeException ignored){}
                 if(img==null){
                     try{img=p.loadIcon(this,0);}catch(RuntimeException ignored){}
-                    im.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                    im.setScaleType(ImageView.ScaleType.CENTER_INSIDE);im.setPadding(0,height/5,0,height/5);
                     card.addView(label(tr("لم يوفّر التطبيق معاينة","No provider preview"),12,muted),-1,-2);
                 }
                 im.setImageDrawable(img);example=im;
@@ -873,25 +1401,26 @@ public final class Home extends Activity {
         }catch(RuntimeException e){abandon();tell(tr("تعذّر ربط الودجت","Widget binding failed"));}
     }
     void configureWidget(){
-        AppWidgetProviderInfo p=wm.getAppWidgetInfo(pending);
+        AppWidgetProviderInfo p=widgetInfo(pending);
         if(p==null){abandon();return;}
         if(p.configure==null)putWidget();
         else try{host.startAppWidgetConfigureActivityForResult(this,pending,0,CONFIG,null);}
         catch(RuntimeException e){abandon();tell(tr("تعذّر فتح إعدادات الودجت","Widget setup unavailable"));}
     }
     void putWidget(){
-        AppWidgetProviderInfo p=wm.getAppWidgetInfo(pending);
+        AppWidgetProviderInfo p=widgetInfo(pending);
         if(p==null){abandon();return;}
         if(cw==0){if(!isFinishing()&&!isDestroyed())board.postDelayed(this::putWidget,40);return;}
         Tile t=new Tile();t.widget=pending;t.w=span(p,true);t.h=span(p,false);
         pending=-1;int index=0;
         while(index<items.size()&&items.get(index).page<page)index++;
         if(page==0)index=Math.min(items.size(),cols);
-        items.add(index,t);pack(items,cols,rows);page=t.page;
-        save();render(true);
+        items.add(index,t);arrange(items,cols,rows,dockEnabled);page=t.page;
+        edited();render(true);
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==DEFAULT){if(firstSetup)root.post(()->{if(!isDestroyed())offerUsage();});return;}
         if(request==USAGE){if(access()){prefs.edit().putBoolean("sortWhenReady",true).apply();reload(true);}return;}
         if((request!=BIND&&request!=CONFIG)||pending<0)return;
         if(result!=RESULT_OK){abandon();return;}

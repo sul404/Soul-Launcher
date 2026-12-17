@@ -25,7 +25,7 @@ jobs:
           if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
           fi
-          gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
       - name: Verify APK and certificate
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk Soul-Launcher.apk
@@ -34,6 +34,8 @@ jobs:
           "$tools/aapt" dump badging Soul-Launcher.apk > badging.txt
           head -n 2 badging.txt
           grep -F "package: name='com.sul404.soul'" badging.txt
+          grep -F "versionCode='3' versionName='0.3.0'" badging.txt
+          if grep -F "android.permission.INTERNET" badging.txt; then exit 1; fi
           "$tools/aapt" dump xmltree Soul-Launcher.apk AndroidManifest.xml > manifest.txt
           grep -F 'android.intent.category.HOME' manifest.txt
           sha256sum Soul-Launcher.apk > SHA256SUMS
@@ -50,3 +52,27 @@ jobs:
           name: Android-reports
           path: app/build/reports/
           if-no-files-found: ignore
+      - name: Exercise the launcher on Android 15
+        timeout-minutes: 10
+        run: |
+          set -eu
+          image="system-images;android-35;google_apis;x86_64"
+          cli="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$cli/sdkmanager" "emulator" "platform-tools" "$image"
+          echo no | "$cli/avdmanager" create avd -n soul -k "$image" -d pixel_6 --force
+          if [ -e /dev/kvm ] && [ ! -w /dev/kvm ]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          "$ANDROID_HOME/emulator/emulator" -avd soul -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -cores 2 > emulator.log 2>&1 &
+          emulator_pid=$!
+          trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+          for i in {1..100}; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then tail -60 emulator.log; exit 1; fi
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 2
+          done
+          adb shell input keyevent 82
+          adb install Soul-Launcher.apk
+          adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell am instrument -w com.sul404.soul.test/soul.home.HomeSmoke | tee smoke.txt
+          grep -F SOUL_SMOKE_OK smoke.txt || { adb logcat -b crash -d | tail -100; exit 1; }

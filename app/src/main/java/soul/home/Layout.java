@@ -19,6 +19,7 @@ final class Layout {
 
     static final class Tile {
         final ArrayList<String> apps = new ArrayList<>();
+        boolean pinned;
         int widget=-1, w=1, h=1, x, y, page;
         Tile(){}
         Tile(String key){ apps.add(key); }
@@ -65,5 +66,81 @@ final class Layout {
             items.add(items.indexOf(b)+(after?1:0),a);
         }
         return true;
+    }
+
+    static final int DOCK=-1, MAX_PINS=4;
+    static int arrange(List<Tile> tiles, int cols, int rows, boolean dock) {
+        if(!dock) return pack(tiles,cols,rows);
+        ArrayList<Tile> main=new ArrayList<>();
+        int n=0;
+        for(Tile t: tiles){
+            if(t.pinned && !t.widget() && n<MAX_PINS){
+                t.page=DOCK; t.x=n++; t.y=0;
+            }else main.add(t);
+        }
+        return pack(main,cols,rows);
+    }
+
+    static int seedDock(List<Tile> tiles) {
+        int n=0;
+        for(Tile t:tiles) if(t.pinned && !t.widget()) n++;
+        for(Tile t:tiles) {
+            if(n>=MAX_PINS)break;
+            if(t.widget()||t.group()||t.pinned||t.w!=1||t.h!=1)continue;
+            t.pinned=true;
+            n++;
+        }
+        return n;
+    }
+
+    static boolean place(List<Tile> all, Collection<Tile> chosen, Tile target, boolean after) {
+        if(chosen.isEmpty()||chosen.contains(target)||!all.contains(target)||!all.containsAll(chosen))return false;
+        List<Tile> block=new ArrayList<>();
+        for(Tile t:all)if(chosen.contains(t))block.add(t);
+        all.removeAll(block);
+        all.addAll(all.indexOf(target)+(after?1:0),block);
+        return true;
+    }
+
+    static Tile combine(List<Tile> all, Collection<Tile> chosen) {
+        if(chosen.size()<2||!all.containsAll(chosen))return null;
+        for(Tile t:chosen)if(t.widget())return null;
+        Tile group=null;
+        Iterator<Tile> i=all.iterator();
+        while(i.hasNext()){
+            Tile t=i.next();
+            if(!chosen.contains(t))continue;
+            if(group==null)group=t;
+            else {group.apps.addAll(t.apps);i.remove();}
+        }
+        return group;
+    }
+
+    static void split(List<Tile> all,Tile folder){
+        if(!folder.group()||!all.contains(folder))return;
+        int idx=all.indexOf(folder);
+        for(int n=1;n<folder.apps.size();n++)all.add(idx+n,new Tile(folder.apps.get(n)));
+        folder.apps.subList(1,folder.apps.size()).clear();
+    }
+
+    static int columns(int n){return Math.max(3,Math.min(n,6));}
+    static int rows(int n){return Math.max(4,Math.min(n,10));}
+    static int cells(int px,int step){return 1+Math.max(0,px-1)/Math.max(1,step);}
+    static int widgetSpan(int desired,int current,int grid,int cell,int minPx,int maxPx,boolean allowed){
+        if(!allowed)return current;
+        int min=Math.min(grid,cells(minPx,cell));
+        int max=maxPx<=0?grid:Math.max(min,Math.min(grid,maxPx/Math.max(1,cell)));
+        return Math.max(min,Math.min(max,desired));
+    }
+    static String normalize(String s) {
+        return s.trim().toLowerCase(Locale.ROOT).replace('أ','ا').replace('إ','ا').replace('آ','ا')
+            .replace('ى','ي').replace('ة','ه').replaceAll("[\\u064B-\\u065F\\u0640]","");
+    }
+    static int rank(String p,String dial,String camera){
+        if(p.equals(dial)||p.endsWith(".dialer")||p.endsWith(".contacts.dialer"))return 0;
+        if(p.equals(camera)||p.endsWith(".camera")||p.endsWith(".camera2")||p.equalsIgnoreCase("com.google.android.GoogleCamera"))return 1;
+        if(p.equals("org.telegram.messenger")||p.equals("org.telegram.messenger.web"))return 2;
+        if(p.equals("com.whatsapp")||p.equals("com.whatsapp.w4b"))return 3;
+        return 4;
     }
 }
