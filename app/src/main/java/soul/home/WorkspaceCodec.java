@@ -11,7 +11,7 @@ import soul.home.Layout.Tile;
 
 import static soul.home.Layout.MAX_PINS;
 
-/** Reads the existing v2 rows. The optional sixth field stores a folder label. */
+/** Reads the existing v2 rows. Optional fields add a folder label and a logical grid location. */
 final class WorkspaceCodec {
     private WorkspaceCodec() {}
 
@@ -20,7 +20,8 @@ final class WorkspaceCodec {
         for (Tile t : items) {
             JSONArray row = new JSONArray().put(t.widget() ? t.w : 1).put(t.widget() ? t.h : 1)
                     .put(t.widget).put(new JSONArray(t.apps)).put(!t.widget() && t.pinned);
-            if (t.group() && !t.name.isEmpty()) row.put(t.name);
+            if (t.cell != null || (t.group() && !t.name.isEmpty())) row.put(t.group() ? t.name : "");
+            if (t.cell != null) row.put(new JSONArray().put(t.cell.page).put(t.cell.column).put(t.cell.bottom));
             data.put(row);
         }
         return data.toString();
@@ -78,6 +79,14 @@ final class WorkspaceCodec {
                         t.pinned = true;
                         pins++;
                     }
+                }
+                // Corrupt coordinates should only trigger automatic placement of
+                // this tile. Earlier versions have no position field.
+                JSONArray location = row.optJSONArray(6);
+                if (location != null && location.length() == 3) {
+                    int page = location.optInt(0, -1), x = location.optInt(1, -1), bottom = location.optInt(2, -1);
+                    if (page >= 0 && page < data.length() && x >= 0 && x < 6 && bottom >= 0 && bottom < 10)
+                        t.cell = new GridPlacement.Cell(page, x, bottom);
                 }
                 result.add(t);
             }

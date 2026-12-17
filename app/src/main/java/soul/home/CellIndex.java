@@ -26,8 +26,18 @@ final class CellIndex {
                 continue;
             }
             for (int y = tile.y; y < Math.min(rows, tile.y + tile.h); y++)
-                Arrays.fill(grid, y * cols + tile.x, y * cols + Math.min(cols, tile.x + tile.w), tile);
+                Arrays.fill(grid, (rows - 1 - y) * cols + tile.x,
+                        (rows - 1 - y) * cols + Math.min(cols, tile.x + tile.w), tile);
         }
+    }
+
+    static int slotAt(float x, float y, boolean rtl, int width, int left, int top,
+                      int cw, int ch, int cols, int rows) {
+        if (x < 0 || x >= width || y < top || cw <= 0 || ch <= 0) return -1;
+        int gx = (rtl ? width - 1 - (int)x : (int)x) - left;
+        int gy = (int)y - top;
+        if (gx < 0 || gx >= cols * cw || gy >= rows * ch) return -1;
+        return (rows - 1 - gy / ch) * cols + gx / cw;
     }
 
     Tile hit(float x, float y, boolean rtl, int width, int left, int top, int cw, int ch,
@@ -38,8 +48,7 @@ final class CellIndex {
             int position = px - (width - pins * dockCell) / 2;
             return position < 0 || position >= pins * dockCell ? null : dock[position / dockCell];
         }
-        int gx = px - left, gy = (int)y - top;
-        if (gx < 0 || gy < 0 || gx >= cols * cw || gy >= rows * ch) return null;
-        return grid[(gy / ch) * cols + gx / cw];
+        int slot = slotAt(x, y, rtl, width, left, top, cw, ch, cols, rows);
+        return slot < 0 ? null : grid[slot];
     }
 }

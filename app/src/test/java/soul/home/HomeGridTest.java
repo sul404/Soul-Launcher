@@ -67,7 +67,7 @@ public class HomeGridTest {
         assertEquals(1,widget.page);assertEquals(4,widget.w);assertEquals(3,widget.h);
         assertTrue(all.contains(widget));assertEquals(13,all.size());
     }
-    @Test public void droppingIntoAnEmptyCellMovesTheAppInReadingOrder() {
+    @Test public void droppingIntoAnEmptyCellPreservesTheHiddenDockAndTheVacatedCell() {
         ArrayList<Tile> all = apps(6);
         Tile first = all.get(0);
         first.pinned = true;
@@ -78,8 +78,12 @@ public class HomeGridTest {
         arrange(all, 4, 4, true);
         assertEquals(DOCK, first.page);
         assertTrue(placeInGrid(all, first, 0, 4, 4, 0));
-        assertSame(first, all.get(1));
         assertFalse(first.pinned);
+        arrange(all, 4, 4, true);
+        assertSame(first, all.get(0));
+        assertEquals(0, first.x);
+        assertEquals(3, first.y);
+        assertEquals(1, all.get(1).x);
     }
 
     @Test public void widgetSpansAndDockDoNotOverlapAcrossSupportedGrids() {

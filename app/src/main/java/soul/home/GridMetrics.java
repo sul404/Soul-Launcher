@@ -48,12 +48,8 @@ final class GridMetrics {
     }
 
     int slotAt(float x, float y) {
-        int w = home.board.getWidth();
-        if (x < 0 || x >= w || y < startTop || cw <= 0 || ch <= 0) return -1;
-        int localX = (home.rtl() ? w - 1 - (int) x : (int) x) - gridLeft;
-        int localY = (int) y - startTop;
-        if (localX < 0 || localX >= cols * cw || localY >= rows * ch) return -1;
-        return (rows - 1 - localY / ch) * cols + localX / cw;
+        return CellIndex.slotAt(x, y, home.rtl(), home.board.getWidth(), gridLeft, startTop,
+                cw, ch, cols, rows);
     }
 
     int dockCell() {

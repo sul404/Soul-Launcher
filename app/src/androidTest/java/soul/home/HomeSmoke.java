@@ -73,6 +73,44 @@ public final class HomeSmoke extends Instrumentation {
         homeKey();
         prefs.edit().putBoolean("reduceMotion",false).apply();home.grid.dimensions();
     }
+    private void exerciseFreeDrop(boolean acrossPages) {
+        GridMetrics grid = home.grid;
+        int destination = home.pages - 1;
+        int capacity = grid.rows * grid.cols;
+        Tile held = home.items.get(acrossPages ? (destination - 1) * capacity : home.items.size() - 1);
+        String id = held.apps.get(0);
+        float fromX = grid.left(held) + grid.cw / 2f;
+        float fromY = grid.top(held) + grid.ch / 2f;
+        float x = grid.gridLeft + (grid.cols - .5f) * grid.cw;
+        if (home.rtl()) x = home.board.getWidth() - x;
+        float y = grid.startTop + grid.ch / 2f;
+        String before = WorkspaceCodec.encode(home.items);
+        home.store.save();
+        beginMove(held);
+        check(home.board.input.dragging, "Free-cell drag did not start");
+        if (acrossPages) {
+            touch(MotionEvent.ACTION_MOVE, home.board.getWidth() - 1f, fromY);
+            home.board.input.flip.run();
+            check(home.page == destination, "Did not enter the destination page");
+        } else {
+            touch(MotionEvent.ACTION_MOVE, x, y);
+            check(home.board.input.vacant == capacity - 1, "Preview did not mark the requested corner");
+        }
+        touch(MotionEvent.ACTION_UP, x, y);
+        check(home.page == destination && home.board.input.hit(x, y) == held,
+                "Free drop landed in the wrong cell");
+        check(home.board.input.vacant == -1 && !home.board.busy(), "Drop overlay did not clear");
+        if (!acrossPages) check(home.board.input.hit(fromX, fromY) == null, "Source cell still occupied");
+        home.items.clear();
+        home.store.restore();
+        home.render(false);
+        Tile restored = home.board.input.hit(x, y);
+        check(restored != null && restored.apps.contains(id), "Free drop did not survive reload");
+        home.store.undo();
+        check(before.equals(WorkspaceCodec.encode(home.items)) && home.board.input.hit(x, y) == null,
+                "Undo did not restore the empty cell");
+    }
+
     private boolean hasIcon(View view){
         if(view instanceof ImageView)return ((ImageView)view).getDrawable()!=null;
         if(view instanceof ViewGroup){
@@ -278,6 +316,22 @@ public final class HomeSmoke extends Instrumentation {
             ui(()->{check(home.ui.sheet.isShowing()&&!home.ui.settingsScreen,"Search missing or opened settings");home.ui.close();});
             ui(()->exerciseMoves(prefs));
             ui(()->{
+                if (home.items.size() % (home.grid.rows * home.grid.cols) == 0)
+                    home.items.add(new Tile("-9|sample.test/.App" + home.items.size()));
+                home.page = (home.items.size() - 1) / (home.grid.rows * home.grid.cols);
+                home.render(false);
+            });
+            ui(()->{
+                exerciseFreeDrop(false);
+                home.page = home.pages - 2;
+                home.render(false);
+            });
+            ui(()->{
+                exerciseFreeDrop(true);
+                home.page = 0;
+                home.render(false);
+            });
+            ui(()->{
                 Tile t=home.items.get(0);
                 home.widgets.resize(t,2,3);
                 check(t.w==1&&t.h==1&&home.grid.width(t)==home.grid.cw,"An app can still be resized");
@@ -360,7 +414,7 @@ public final class HomeSmoke extends Instrumentation {
                 homeKey();
                 home.finish();
             });
-            result.putString("stream","SOUL_SMOKE_OK  Cold restore, portrait, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, cancel, undo, reduced motion, drag lock, groups, dock, inline widget resize and removal, widget identity and snapshot recovery\n");
+            result.putString("stream","SOUL_SMOKE_OK  Cold restore, portrait, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, exact empty cells, cross-page release, reload, cancel, undo, reduced motion, drag lock, groups, dock, inline widget resize and removal, widget identity and snapshot recovery\n");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable ex){
             result.putString("stream","SOUL_SMOKE_FAILED  "+android.util.Log.getStackTraceString(ex));

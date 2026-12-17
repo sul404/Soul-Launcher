@@ -102,6 +102,12 @@ final class WidgetController {
         if (w == currentWidth) w = t.w;
         if (h == currentHeight) h = t.h;
         if (w == t.w && h == t.h) return false;
+        // Keep the bottom/start corner fixed as the opposite handle moves.
+        GridMetrics g = home.grid;
+        if (t.cell == null) GridPlacement.remember(home.items, g.rows);
+        GridPlacement.Cell origin = GridPlacement.Cell.of(t, g.rows);
+        t.cell = new GridPlacement.Cell(t.page, Math.min(origin.column, g.cols - Math.min(w, g.cols)),
+                Math.min(origin.bottom, g.rows - Math.min(h, g.rows)));
         t.w = w;
         t.h = h;
         home.reflow(true, false, t);
@@ -319,10 +325,16 @@ final class WidgetController {
         t.w = span(p, true);
         t.h = span(p, false);
         clearPending();
-        int index = 0;
-        while (index < home.items.size() && home.items.get(index).page < home.page) index++;
-        if (home.page == 0) index = Math.min(home.items.size(), home.grid.cols);
-        home.items.add(index, t);
+        int slot = GridPlacement.firstVacancy(home.items, t, home.page, home.grid.cols, home.grid.rows);
+        if (slot >= 0) {
+            GridPlacement.remember(home.items, home.grid.rows);
+            GridPlacement.insert(home.items, t, home.page, home.grid.cols, slot);
+        } else {
+            int index = 0;
+            while (index < home.items.size() && home.items.get(index).page < home.page) index++;
+            if (home.page == 0) index = Math.min(home.items.size(), home.grid.cols);
+            home.items.add(index, t);
+        }
         home.store.edited();
         home.reflow(false, false, t);
     }

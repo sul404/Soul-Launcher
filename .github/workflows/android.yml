@@ -39,7 +39,7 @@ jobs:
           "$tools/aapt" dump badging Soul-Launcher.apk > badging.txt
           head -n 2 badging.txt
           grep -F "package: name='com.sul404.soul'" badging.txt
-          grep -F "versionCode='8' versionName='0.4.0'" badging.txt
+          grep -F "versionCode='9' versionName='0.4.0'" badging.txt
           if grep -F "android.permission.INTERNET" badging.txt; then exit 1; fi
           "$tools/aapt" dump xmltree Soul-Launcher.apk AndroidManifest.xml > manifest.txt
           grep -F 'android.intent.category.HOME' manifest.txt
@@ -67,7 +67,7 @@ jobs:
           "$tools/apksigner" verify --verbose --print-certs "$file"
           "$tools/zipalign" -c 4 "$file"
           "$tools/aapt" dump badging "$file" > release-badging.txt
-          grep -F "package: name='com.sul404.soul' versionCode='8' versionName='0.4.0'" release-badging.txt
+          grep -F "package: name='com.sul404.soul' versionCode='9' versionName='0.4.0'" release-badging.txt
           if grep -E 'application-debuggable|android.permission.INTERNET' release-badging.txt; then exit 1; fi
           sha256sum "$file" > "$file.sha256"
       - uses: actions/upload-artifact@v4

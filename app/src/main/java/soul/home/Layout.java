@@ -1,7 +1,6 @@
 package soul.home;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -40,6 +39,8 @@ final class Layout {
     static final class Tile {
         final ArrayList<String> apps = new ArrayList<>();
         boolean pinned;
+        // Preferred location survives reflow. x, y and page are measured output.
+        GridPlacement.Cell cell;
         String name = "";
         int widget = -1, w = 1, h = 1, x, y, page;
         Tile() {}
@@ -92,7 +93,9 @@ final class Layout {
                 }
             }
             single.sort(Comparator.comparingInt(t -> order.getOrDefault(t.apps.get(0), Integer.MAX_VALUE)));
-            for (int n = 0; n < positions.size(); n++) items.set(positions.get(n), single.get(n));
+            reorder(items, () -> {
+                for (int n = 0; n < positions.size(); n++) items.set(positions.get(n), single.get(n));
+            });
         }
         return changed || !additions.isEmpty() || reorder;
     }
@@ -108,51 +111,21 @@ final class Layout {
         return changed;
     }
 
-    // Fills pages from the bottom. Keep the logical reading order when large tiles wrap.
     static int pack(List<Tile> tiles, int cols, int rows) {
-        if (cols < 1 || rows < 1) throw new IllegalArgumentException();
-        normalizeAppFootprints(tiles);
-        int page = 0, start = 0;
-        boolean[] used = new boolean[cols * rows];
-        for (Tile t : tiles) {
-            int w = Math.min(cols, Math.max(1, t.w)), h = Math.min(rows, Math.max(1, t.h));
-            int n = fit(used, cols, rows, start, w, h);
-            if (n < 0) {
-                Arrays.fill(used, false);
-                page++;
-                n = 0;
-            }
-            t.page = page;
-            t.x = n % cols;
-            t.y = rows - n / cols - h;
-            for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) used[n + j * cols + i] = true;
-            start = n + 1;
-        }
-        return page + 1;
+        return GridPlacement.pack(tiles, cols, rows);
     }
 
-    static int fit(boolean[] used, int cols, int rows, int start, int w, int h) {
-        outer: for (int n = start; n < used.length; n++) {
-            if (n % cols + w > cols || n / cols + h > rows) continue;
-            for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) if (used[n + j * cols + i]) continue outer;
-            return n;
-        }
-        return -1;
-    }
-
-    // The workspace is packed, so an empty cell means insert at that point
-    // in bottom-up reading order. Saved layouts do not need explicit gaps.
     static boolean placeInGrid(List<Tile> items, Tile held, int page, int cols, int rows, int slot) {
-        Tile previous = null;
-        boolean unpinned = held.page == DOCK && held.pinned;
-        if (unpinned) held.pinned = false;
-        for (Tile target : items) {
-            if (target == held || target.page != page) continue;
-            int start = (rows - target.y - Math.min(rows, target.h)) * cols + target.x;
-            if (slot < start) return move(items, held, target, false, false) || unpinned;
-            previous = target;
-        }
-        return (previous != null && move(items, held, previous, true, false)) || unpinned;
+        return GridPlacement.place(items, held, page, cols, rows, slot);
+    }
+
+    // Order-based actions move the contents of slots, including sparse layouts.
+    static void reorder(List<Tile> items, Runnable change) {
+        ArrayList<GridPlacement.Cell> slots = new ArrayList<>(items.size());
+        for (Tile tile : items) if (tile.page != DOCK) slots.add(tile.cell);
+        change.run();
+        int index = 0;
+        for (Tile tile : items) if (tile.page != DOCK) tile.cell = slots.get(index++);
     }
 
     static boolean move(List<Tile> items, Tile a, Tile b, boolean after, boolean merge) {
@@ -163,8 +136,12 @@ final class Layout {
         } else {
             int ai = items.indexOf(a), bi = items.indexOf(b);
             if ((after && ai == bi + 1) || (!after && ai == bi - 1)) return false;
-            items.remove(a);
-            items.add(items.indexOf(b) + (after ? 1 : 0), a);
+            Runnable insert = () -> {
+                items.remove(a);
+                items.add(items.indexOf(b) + (after ? 1 : 0), a);
+            };
+            if (a.page == DOCK || b.page == DOCK) insert.run();
+            else reorder(items, insert);
         }
         return true;
     }
@@ -201,8 +178,10 @@ final class Layout {
         if (chosen.isEmpty() || chosen.contains(target) || !all.contains(target) || !all.containsAll(chosen)) return false;
         List<Tile> block = new ArrayList<>();
         for (Tile t : all) if (chosen.contains(t)) block.add(t);
-        all.removeAll(block);
-        all.addAll(all.indexOf(target) + (after ? 1 : 0), block);
+        reorder(all, () -> {
+            all.removeAll(block);
+            all.addAll(all.indexOf(target) + (after ? 1 : 0), block);
+        });
         return true;
     }
 

@@ -160,7 +160,9 @@ final class TileActions {
         });
         ArrayList<Integer> positions = new ArrayList<>();
         for (int i = 0; i < home.items.size(); i++) if (selectedTiles.contains(home.items.get(i))) positions.add(i);
-        for (int i = 0; i < positions.size(); i++) home.items.set(positions.get(i), sorted.get(i));
+        Layout.reorder(home.items, () -> {
+            for (int i = 0; i < positions.size(); i++) home.items.set(positions.get(i), sorted.get(i));
+        });
     }
 
     void selectionMenu() {
@@ -194,8 +196,10 @@ final class TileActions {
                 t.pinned = false;
                 group.add(t);
             }
-            home.items.removeAll(group);
-            home.items.addAll(i == 0 ? 0 : home.items.size(), group);
+            Layout.reorder(home.items, () -> {
+                home.items.removeAll(group);
+                home.items.addAll(i == 0 ? 0 : home.items.size(), group);
+            });
             completeAction(group.get(0));
         });
     }

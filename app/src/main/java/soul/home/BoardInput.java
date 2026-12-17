@@ -23,7 +23,8 @@ final class BoardInput {
     boolean stopped = true, dragging, sizing, swiping, moved, longHeld, scrollWidget, horizontal;
     boolean continuingPage, removing, removeArmed;
     Tile held, hover, combine;
-    int edge;
+    int edge, vacant = -1;
+    private int grabColumn, grabBottom;
     boolean after, center, previewed;
     final int slop;
     BoardInput(Board board, Home home) {
@@ -99,6 +100,10 @@ final class BoardInput {
             home.ghost.setScaleType(ImageView.ScaleType.FIT_XY);
             grabX = Math.max(0, Math.min(w, x0 - child.getX()));
             grabY = Math.max(0, Math.min(h, y0 - child.getY()));
+            GridMetrics grid = home.grid;
+            int localX = Math.min(w - 1, (int) grabX);
+            grabColumn = held.widget() ? (home.rtl() ? w - 1 - localX : localX) / grid.cw : 0;
+            grabBottom = held.widget() ? Math.max(0, h - 1 - (int) grabY) / grid.ch : 0;
             home.ghost.setLayoutParams(home.at(w, h, 0, 0));
             home.ghost.setVisibility(View.VISIBLE);
             position(x0, y0);
@@ -136,6 +141,7 @@ final class BoardInput {
             int next = home.page + edge;
             if (next < 0 || next >= home.pages) return;
             clearHover();
+            showVacancy(-1);
             // Slide the prepared pages; keep the ghost tracking the finger.
             home.board.settle(edge);
             home.handler.postDelayed(this, 750);
@@ -149,6 +155,12 @@ final class BoardInput {
                 .setDuration(Board.TILE_DURATION).setInterpolator(Board.TILE_EASING).start();
         hover = combine = null;
         previewed = false;
+    }
+
+    private void showVacancy(int slot) {
+        if (slot == vacant) return;
+        vacant = slot;
+        board.invalidate();
     }
 
     void drag(float x, float y) {
@@ -169,12 +181,21 @@ final class BoardInput {
             home.handler.removeCallbacks(flip);
             if (edge != 0) home.handler.postDelayed(flip, 540);
         }
-        if (edge != 0 || board.settling) {
+        if (board.settling) {
             clearHover();
+            showVacancy(-1);
             return;
         }
         Tile t = hit(x, y);
         if (t == null || t == held) {
+            clearHover();
+            GridMetrics g = home.grid;
+            showVacancy(GridPlacement.dropSlot(home.items, held, home.page, g.cols, g.rows,
+                    g.slotAt(x, y), grabColumn, grabBottom));
+            return;
+        }
+        showVacancy(-1);
+        if (edge != 0) {
             clearHover();
             return;
         }
@@ -214,7 +235,9 @@ final class BoardInput {
             if (commit) {
                 // A fast drop can beat the hover timer. Only merging needs a dwell.
                 if (!center && hover != null && !previewed) preview();
-                if (combine != null) {
+                if (!sizing && vacant >= 0) {
+                    edit.drop(home.page, home.grid.cols, home.grid.rows, vacant);
+                } else if (combine != null) {
                     merged = move(home.items, held, combine, false, true);
                     focus = combine;
                 }
@@ -223,13 +246,16 @@ final class BoardInput {
                         && home.dockItems.size() < MAX_PINS) {
                     held.pinned = true;
                 } else if (!sizing && hover == null && hit(lastX, lastY) == null) {
-                    int slot = home.grid.slotAt(lastX, lastY);
-                    if (slot >= 0) Layout.placeInGrid(home.items, held, home.page, home.grid.cols, home.grid.rows, slot);
+                    if (held.widget() && home.grid.slotAt(lastX, lastY) >= 0)
+                        home.tell(home.tr("المساحة ما تكفي لحجم الودجت", "The widget needs more space"));
+                    commit = false;
                 }
-            } else {
+            }
+            if (!commit) {
                 edit.cancel();
                 home.page = edit.page;
             }
+            showVacancy(-1);
             clearHover();
             dragging = false;
             home.ghost.setVisibility(View.GONE);
@@ -332,6 +358,8 @@ final class BoardInput {
         if (act == MotionEvent.ACTION_UP) {
             home.handler.removeCallbacks(hold);
             if (dragging || longHeld) {
+                // The destination layer can still be sliding in on a fast cross-page drop.
+                if (dragging && board.settling) board.settled();
                 if (dragging) drag(x, y);
                 finish(true);
                 return true;

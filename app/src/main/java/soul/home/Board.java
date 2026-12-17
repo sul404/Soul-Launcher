@@ -4,6 +4,9 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.appwidget.AppWidgetHostView;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -31,6 +34,7 @@ final class Board extends FrameLayout {
     static final PathInterpolator TILE_EASING = new PathInterpolator(.2f, .55f, .35f, 1f);
     static final int TILE_DURATION = 215;
 
+    private final Paint dropHint = new Paint(Paint.ANTI_ALIAS_FLAG);
     final Home home;
     final BoardInput input;
     final WidgetEditor widgetEditor;
@@ -59,7 +63,28 @@ final class Board extends FrameLayout {
         input = new BoardInput(this, owner);
         widgetEditor = new WidgetEditor(this, owner);
         setClickable(true);
+        setWillNotDraw(false);
         setMotionEventSplittingEnabled(false);
+    }
+
+    @Override protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        int slot = input.vacant;
+        Tile held = input.held;
+        if (slot < 0 || held == null || settling) return;
+        GridMetrics g = home.grid;
+        int w = Math.min(g.cols, held.w) * g.cw, h = Math.min(g.rows, held.h) * g.ch;
+        int left = g.gridLeft + slot % g.cols * g.cw;
+        if (home.rtl()) left = getWidth() - left - w;
+        int top = g.startTop + (g.rows - slot / g.cols) * g.ch - h;
+        float pad = home.d(3), radius = home.d(16);
+        dropHint.setStyle(Paint.Style.FILL);
+        dropHint.setColor(alpha(home.ui.selected, 70));
+        canvas.drawRoundRect(left + pad, top + pad, left + w - pad, top + h - pad, radius, radius, dropHint);
+        dropHint.setStyle(Paint.Style.STROKE);
+        dropHint.setStrokeWidth(home.d(2));
+        dropHint.setColor(alpha(Color.WHITE, 205));
+        canvas.drawRoundRect(left + pad, top + pad, left + w - pad, top + h - pad, radius, radius, dropHint);
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
