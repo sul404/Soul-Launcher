@@ -135,8 +135,10 @@ public final class HomeSmoke extends Instrumentation {
         Dialog folder=home.ui.sheet;
         check(folder!=null && folder.isShowing(),"Missing folder");
         ViewGroup content=folder.findViewById(android.R.id.content);
-        check(content.getChildCount()==1 && content.getChildAt(0) instanceof ScrollView,"Unexpected folder header");
-        ViewGroup apps=(ViewGroup)((ScrollView)content.getChildAt(0)).getChildAt(0);
+        check(content.getChildCount()==1 && content.getChildAt(0) instanceof FrameLayout,"Unexpected folder controls");
+        FrameLayout outside=(FrameLayout)content.getChildAt(0);
+        check(outside.getChildCount()==1 && outside.getChildAt(0) instanceof ScrollView,"Unexpected folder header");
+        ViewGroup apps=(ViewGroup)((ScrollView)outside.getChildAt(0)).getChildAt(0);
         check(apps instanceof GridLayout && apps.getChildCount()==2,"Non-app controls inside folder");
         for(int i=0;i<apps.getChildCount();i++)check(hasIcon(apps.getChildAt(i)),"Missing folder icon");
     }
@@ -462,10 +464,15 @@ public final class HomeSmoke extends Instrumentation {
             });
             ui(()->{
                 checkFolder();
+                Dialog folder=home.ui.sheet;
+                View decor=folder.getWindow().getDecorView();
                 long now=SystemClock.uptimeMillis();
-                MotionEvent outside=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,-200,-200,0);
-                home.ui.sheet.dispatchTouchEvent(outside);
-                outside.recycle();
+                for(int action:new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}){
+                    MotionEvent tap=MotionEvent.obtain(now,SystemClock.uptimeMillis(),action,
+                            home.d(12),decor.getHeight()*.5f,0);
+                    folder.dispatchTouchEvent(tap);
+                    tap.recycle();
+                }
             });
             ui(()->{
                 check(home.ui.sheet==null,"Outside tap did not dismiss the folder");

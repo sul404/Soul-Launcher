@@ -17,6 +17,7 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -122,11 +123,17 @@ final class HomeUi {
         }
     }
 
-    // A floating, content-sized folder. Android handles Back and outside taps.
+    // The surrounding area owns dismissal. The card consumes touches between
+    // icons, so tapping a gap cannot close it or launch an app underneath.
     void folder(String name, View grid, int width, int height) {
         close();
-        Dialog dialog = new Dialog(home, android.R.style.Theme_Material_Dialog_NoActionBar);
+        Dialog dialog = new Dialog(home, android.R.style.Theme_Material_NoActionBar);
         sheet = dialog;
+        FrameLayout outside = new FrameLayout(home);
+        outside.setOnClickListener(v -> {
+            if (sheet == dialog) close();
+        });
+        outside.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         ScrollView body = new ScrollView(home);
         int pad = home.d(12);
         body.setPadding(pad, pad, pad, pad);
@@ -135,18 +142,22 @@ final class HomeUi {
         body.setVerticalScrollBarEnabled(false);
         body.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         body.addView(grid, new ScrollView.LayoutParams(-1, -2));
-        dialog.setContentView(body);
+        body.setClickable(true);
+        int cardHeight = Math.min(height + 2 * pad, home.desk.getHeight() * 4 / 5);
+        outside.addView(body, new FrameLayout.LayoutParams(width + 2 * pad, cardHeight, Gravity.CENTER));
+        dialog.setContentView(outside);
         dialog.setTitle(name);
-        dialog.setCanceledOnTouchOutside(true);
         dialog.setOnDismissListener(d -> {
             if (sheet == dialog) sheet = null;
         });
         Window window = dialog.getWindow();
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        window.setDimAmount(.3f);
+        outside.setBackgroundColor(0x4d000000);
+        window.setDimAmount(0f);
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
         window.setWindowAnimations(0);
-        window.setGravity(Gravity.CENTER);
-        window.setLayout(width + 2 * pad, Math.min(height + 2 * pad, home.desk.getHeight() * 4 / 5));
+        window.setLayout(-1, -1);
         dialog.show();
     }
 
