@@ -1,0 +1,111 @@
+package soul.home;
+
+import android.content.ComponentName;
+import android.content.SharedPreferences;
+import android.os.UserHandle;
+import android.os.UserManager;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import soul.home.Layout.Tile;
+
+/** Persistence boundary for application labels, ordering, pins, folders and widget IDs. */
+final class WorkspaceStore {
+    private final Home home;
+
+    WorkspaceStore(Home home) {
+        this.home = home;
+    }
+
+    private static final String CURRENT = "tiles", BACKUP = "tilesPrevious", UNDO = "tilesUndo";
+    private Set<String> lastInventory = Collections.emptySet();
+    private String lastSnapshot;
+
+    void save() {
+        persist(false);
+    }
+
+    void edited() {
+        persist(true);
+    }
+
+    private void persist(boolean userEdit) {
+        if (home.items.isEmpty()) return;
+        String next = WorkspaceCodec.encode(home.items);
+        if (next.equals(lastSnapshot)) return;
+        Set<String> inventory = WorkspaceCodec.inventory(home.items);
+        boolean compatible = lastSnapshot != null && inventory.equals(lastInventory);
+        SharedPreferences.Editor change = home.prefs.edit().putString(CURRENT, next)
+                .putString(BACKUP, compatible ? lastSnapshot : next);
+        if (userEdit) change.putBoolean("tilesEdited", true);
+        if (userEdit && compatible) change.putString(UNDO, lastSnapshot);
+        else change.remove(UNDO);
+        change.apply();
+        lastInventory = inventory;
+        lastSnapshot = next;
+    }
+
+    void restore() {
+        String primary = home.prefs.getString(CURRENT, null);
+        String backup = home.prefs.getString(BACKUP, null);
+        List<Tile> restored = WorkspaceCodec.recover(primary, backup);
+        if (restored.isEmpty()) return;
+        home.items.clear();
+        home.items.addAll(restored);
+        lastInventory = WorkspaceCodec.inventory(restored);
+        lastSnapshot = WorkspaceCodec.encode(restored);
+        if (!lastSnapshot.equals(primary) || backup == null) {
+            home.prefs.edit().putString(CURRENT, lastSnapshot).putString(BACKUP, lastSnapshot).remove(UNDO).apply();
+        }
+    }
+
+    boolean canUndo() {
+        return home.prefs.contains(UNDO);
+    }
+
+    void undo() {
+        List<Tile> previous = WorkspaceCodec.decode(home.prefs.getString(UNDO, null));
+        if (previous == null || !WorkspaceCodec.inventory(previous).equals(WorkspaceCodec.inventory(home.items))) {
+            home.prefs.edit().remove(UNDO).apply();
+            home.tell(home.tr("تغيّرت التطبيقات أو الودجات", "Apps or widgets changed"));
+            home.settings.settings();
+            return;
+        }
+        home.ui.close();
+        home.board.cancelDrag();
+        home.items.clear();
+        home.items.addAll(previous);
+        save();
+        home.prefs.edit().remove(UNDO).apply();
+        home.render(false);
+        home.tell(home.tr("رجعنا الترتيب السابق", "Previous layout restored"));
+    }
+
+    // Reconstruct launchable personal tiles directly from the saved layout.
+    // Other profiles stay paused until Android confirms they are accessible.
+    void restoreLocalApps() {
+        if (home.items.isEmpty()) return;
+        UserHandle me = android.os.Process.myUserHandle();
+        try {
+            long serial = home.getSystemService(UserManager.class).getSerialNumberForUser(me);
+            String prefix = serial + "|";
+            org.json.JSONObject names = new org.json.JSONObject(home.prefs.getString("localNames", "{}"));
+            for (Tile tile : home.items) for (String id : tile.apps) {
+                if (!id.startsWith(prefix)) continue;
+                ComponentName component = ComponentName.unflattenFromString(id.substring(prefix.length()));
+                if (component != null) home.apps.put(id, new AppEntry(null, serial, component, me,
+                        names.optString(id, component.getPackageName())));
+            }
+        } catch (org.json.JSONException|RuntimeException unavailable) {
+            android.util.Log.w("SoulHome", "Cannot restore saved app labels", unavailable);
+        }
+    }
+
+    void saveLocalNames() {
+        org.json.JSONObject names = new org.json.JSONObject();
+        try {
+            for (AppEntry e : home.apps.values()) if (e.user.equals(android.os.Process.myUserHandle())) names.put(e.id, e.name);
+            home.prefs.edit().putString("localNames", names.toString()).apply();
+        } catch (org.json.JSONException ignored) {}
+    }
+}
