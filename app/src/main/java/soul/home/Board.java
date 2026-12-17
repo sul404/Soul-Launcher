@@ -276,16 +276,15 @@ final class Board extends FrameLayout {
         v.setVisibility(input.dragging && input.moved && input.held == t && !input.sizing ? INVISIBLE : VISIBLE);
         v.setAlpha(1f);
         if (t.widget() && (!input.dragging || input.sizing)) {
-            restoreWidgetSurface(t, v);
+            restoreWidgetSurface(cachedWidget);
         }
     }
 
-    void restoreWidgetSurface(Tile t, View tile) {
-        AppWidgetHostView hostView = home.widgets.hosts.get(t.widget);
+    private void restoreWidgetSurface(AppWidgetHostView hostView) {
         if (hostView == null) return;
         // Host views are never scaled/translated by reorder animations.
         hostView.setAlpha(1f);
-        if (tile != hostView || tile.getVisibility() == VISIBLE) hostView.setVisibility(VISIBLE);
+        hostView.setVisibility(VISIBLE);
         hostView.setTranslationX(0);
         hostView.setTranslationY(0);
         hostView.setScaleX(1f);
@@ -305,7 +304,7 @@ final class Board extends FrameLayout {
             }
             AppWidgetHostView v = home.widgets.hosts.get(t.widget);
             if (v instanceof WidgetHost.FullView) {
-                restoreWidgetSurface(t, home.views.get(t));
+                restoreWidgetSurface(v);
                 WidgetHost.FullView surface = (WidgetHost.FullView) v;
                 surface.sendSize(home.grid.width(t), home.grid.height(t));
                 surface.recoverContent();
