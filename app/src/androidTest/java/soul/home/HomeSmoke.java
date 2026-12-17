@@ -35,6 +35,43 @@ public final class HomeSmoke extends Instrumentation {
         check(home.board.offset<0,"No direct swipe tracking");
         touch(MotionEvent.ACTION_UP,w*.18f,y);
     }
+    private void beginMove(Tile tile){
+        float x=home.grid.left(tile)+home.grid.width(tile)*.5f;
+        float y=home.grid.top(tile)+home.grid.height(tile)*.5f;
+        touch(MotionEvent.ACTION_DOWN,x,y);
+        home.handler.removeCallbacks(home.board.input.hold);
+        home.board.input.hold.run();
+    }
+    private void exerciseMoves(SharedPreferences prefs){
+        Tile source=home.items.get(0),target=home.items.get(2);
+        String baseline=WorkspaceCodec.encode(home.items);
+        home.store.save();
+        float x=home.grid.left(target)+home.grid.width(target)*(home.rtl()?.12f:.88f);
+        float y=home.grid.top(target)+home.grid.height(target)*.5f;
+        beginMove(source);
+        check(home.board.input.dragging&&home.ghost.getVisibility()==View.GONE,"Menu allocated drag preview");
+        touch(MotionEvent.ACTION_MOVE,x,y);
+        home.board.input.over.run();
+        check(home.items.get(0)!=source,"Preview did not move");
+        touch(MotionEvent.ACTION_CANCEL,x,y);
+        check(home.items.get(0)==source&&home.views.get(source).isShown(),"Cancelled drag left hidden tile");
+        check(baseline.equals(WorkspaceCodec.encode(home.items)),"Cancel changed layout");
+        beginMove(source);
+        touch(MotionEvent.ACTION_MOVE,x,y);
+        touch(MotionEvent.ACTION_UP,x,y);
+        check(home.items.indexOf(source)==2&&home.store.canUndo(),"Fast release lost move");
+        home.store.undo();
+        check(baseline.equals(WorkspaceCodec.encode(home.items))&&!home.store.canUndo(),"Undo failed");
+        prefs.edit().putBoolean("lockDrag",true).apply();home.grid.dimensions();
+        beginMove(home.items.get(0));
+        check(!home.board.input.dragging,"Drag lock ignored");
+        touch(MotionEvent.ACTION_CANCEL,x,y);
+        prefs.edit().putBoolean("lockDrag",false).putBoolean("reduceMotion",true).apply();home.grid.dimensions();
+        home.board.settle(1);
+        check(!home.board.settling&&home.page==1,"Reduce motion still running animator");
+        homeKey();
+        prefs.edit().putBoolean("reduceMotion",false).apply();home.grid.dimensions();
+    }
     private boolean hasIcon(View view){
         if(view instanceof ImageView)return ((ImageView)view).getDrawable()!=null;
         if(view instanceof ViewGroup){
@@ -46,18 +83,18 @@ public final class HomeSmoke extends Instrumentation {
     private void checkHome(){
         FrameLayout current=home.board.layers.get(0);
         check(home.page==0&&current!=null&&current.isShown()&&current.getChildCount()>0,"No current home");
-        check(current.getTranslationX()==0f&&!home.board.busy(),"Home stuck off-screen");
+        check(current.getTranslationX()==0f&&current.getAlpha()==1f&&!home.board.busy(),"Home stuck off-screen");
         check(home.desk.getScaleX()==1f&&home.desk.getScaleY()==1f,"Home still scaled");
         int count=0;
         for(Tile t:home.items)if(home.here(t)&&!t.widget()){
             View v=home.views.get(t);
-            check(v!=null&&v.isShown()&&hasIcon(v),"Empty app view on HOME");
+            check(v!=null&&v.isShown()&&v.getAlpha()==1f&&hasIcon(v),"Empty app view on HOME");
             count++;
         }
         check(count>0,"Home without icons");
     }
     private void homeKey(){
-        home.onNewIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+        home.returnToHome(false); // simulate HOME from an external foreground activity
         checkHome();
     }
     private void checkTile(ViewGroup tile){
@@ -94,12 +131,16 @@ public final class HomeSmoke extends Instrumentation {
             home=(Home)startActivitySync(open);
             for(int n=0;n<60;n++){
                 waitForIdleSync();
-                if(home.loaded&&home.board.getWidth()>0)break;
+                if(home.catalog.loaded&&home.board.getWidth()>0)break;
                 SystemClock.sleep(150);
             }
             ui(()->{
-                check(home.loaded&&!home.apps.isEmpty(),"Launchable apps missing");
-                check(home.cols==6&&home.rows==10&&!home.labels,"Grid / labels");
+                check(home.catalog.loaded&&!home.apps.isEmpty(),"Launchable apps missing");
+                check(home.grid.cols==6&&home.grid.rows==10&&!home.grid.labels,"Grid / labels");
+                check(home.getRequestedOrientation()==android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+                        "Home must request portrait");
+                check(home.apps.values().stream().anyMatch(e->e.pkg.equals(home.getPackageName())),
+                        "Soul settings icon missing");
                 Set<String> present=new HashSet<>();
                 for(Tile t:home.items)present.addAll(t.apps);
                 check(present.containsAll(home.apps.keySet()),"Installed apps omitted");
@@ -115,17 +156,35 @@ public final class HomeSmoke extends Instrumentation {
             ui(()->{
                 check(home.pages>=2,"Overflow pages");
                 swipeLeft();
-                check(home.page==1,"Release failed: "+home.page+"/"+home.pages+" sheet="+(home.sheet!=null));
+                check(home.page==1,"Release failed: "+home.page+"/"+home.pages+" sheet="+(home.ui.sheet!=null));
             });
             SystemClock.sleep(320);
             ui(()->{
                 check(home.page==1,"After settle: "+home.page+"/"+home.pages+" items="+home.items.size());
+                FrameLayout visible=home.board.layers.get(1);
+                View first=visible.getChildAt(0);
+                int transition=home.board.transition;
+                for(int press=0;press<3;press++)
+                    home.onNewIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+                check(home.page==1&&home.board.layers.get(1)==visible&&visible.getChildAt(0)==first
+                        &&home.board.transition==transition&&!home.board.settling,"Repeated HOME redrew or moved page");
                 home.page=home.pages-1;home.render(false);
                 swipeLeft();
-                check(home.sheet==null,"Unassigned left swipe opened a picker");
+                check(home.ui.sheet==null,"Unassigned left swipe opened a picker");
                 homeKey();
                 home.performSwipe(home.board.getWidth()*.5f,0,0);
-                check(home.sheet==null,"Unassigned right swipe opened a picker");
+                check(home.ui.sheet==null,"Unassigned right swipe opened a picker");
+                home.performSwipe(0,-home.d(150),0);
+                check(home.ui.sheet==null,"Unassigned up swipe opened a picker");
+                prefs.edit().putInt("down",DOWN_NONE).apply();
+                home.performSwipe(0,home.d(150),0);
+                check(home.ui.sheet==null,"Disabled swipe triggered an action");
+                prefs.edit().putInt("down",DOWN_TOOLS).apply();
+                if(!Panels.connected()){
+                    home.performSwipe(0,home.d(150),0);
+                    check(home.ui.sheet==null,"Down swipe opened settings");
+                }
+                prefs.edit().putInt("down",DOWN_SEARCH).apply();
                 for(int n=0;n<4;n++){swipeLeft();homeKey();}
                 float w=home.board.getWidth(),y=home.board.getHeight()*.5f;
                 touch(MotionEvent.ACTION_DOWN,w*.8f,y);touch(MotionEvent.ACTION_MOVE,w*.22f,y);
@@ -134,32 +193,49 @@ public final class HomeSmoke extends Instrumentation {
             SystemClock.sleep(300);
             ui(()->{
                 checkHome();
+                // Simulate stale rendering state after interrupted window transitions.
+                FrameLayout displaced=home.board.layers.get(0);
+                displaced.setTranslationX(home.board.getWidth());displaced.setAlpha(0f);
+                for(View v:home.views.values())v.setVisibility(View.INVISIBLE);
+                home.repairHome(false);checkHome();
+                // A missing/detached page must be rebuilt without waiting for package discovery.
+                home.board.removeView(home.board.layers.get(0));
+                home.repairHome(false);checkHome();
+                home.repairHome(true);checkHome();
                 FrameLayout visible=home.board.layers.get(0);
                 int n=home.items.size();
-                home.loading=true;
-                home.finishScan(home.epoch,new Home.Scan(),Collections.emptySet(),false);
-                check(!home.loading&&home.items.size()==n&&home.board.layers.get(0)==visible,"Empty scan replaced live page");
-                home.handler.removeCallbacks(home.refresh);
-                Home.Scan same=new Home.Scan();same.found.putAll(home.apps);
-                home.dirty=false;
-                home.finishScan(home.epoch,same,Collections.emptySet(),false);
+                home.catalog.loading=true;
+                home.catalog.finishScan(home.catalog.epoch,new AppCatalog.Scan(),Collections.emptySet(),false);
+                check(!home.catalog.loading&&home.items.size()==n&&home.board.layers.get(0)==visible,"Empty scan replaced live page");
+                home.handler.removeCallbacks(home.catalog.refresh);
+                AppCatalog.Scan same=new AppCatalog.Scan();same.found.putAll(home.apps);
+                home.catalog.dirty=false;
+                home.catalog.finishScan(home.catalog.epoch,same,Collections.emptySet(),false);
                 check(home.board.layers.get(0)==visible,"Unchanged scan tore down icons");
-                home.finishScan(home.epoch,same,Collections.singleton(home.apps.values().iterator().next().pkg),false);
+                home.catalog.finishScan(home.catalog.epoch,same,Collections.singleton(home.apps.values().iterator().next().pkg),false);
                 checkHome();
-                home.settings();
+                home.onNewIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setComponent(new ComponentName(home.getPackageName(),"soul.home.SettingsEntry")));
             });
             SystemClock.sleep(300);
             ui(()->{
-                check(home.sheet.isShowing(),"Settings did not open");
-                check(home.desk.getScaleX()<1f&&Math.abs(home.desk.getScaleX()-home.desk.getScaleY())<.001f,"Preview distorted");
-                home.gridMenu();
+                check(home.ui.sheet!=null&&home.ui.sheet.isShowing()&&home.ui.settingsScreen,"App icon did not open settings");
+                check(home.ui.sheet.getWindow().getAttributes().height==ViewGroup.LayoutParams.MATCH_PARENT,
+                        "Settings did not fill the screen");
+                check(home.desk.getScaleX()==1f&&home.desk.getScaleY()==1f,"Desktop scaled behind settings");
+                homeKey();check(home.ui.sheet==null,"HOME did not close settings");
+                home.settings.settings();
+                Dialog settings=home.ui.sheet;
+                home.settings.gridMenu();
+                check(settings==home.ui.sheet&&home.settings.current==SettingsUi.Page.GRID,"Replaced settings window");
+                check(home.ui.settingsScreen,"Grid settings opened a sheet");
             });
-            ui(()->home.appearance());
+            ui(()->home.settings.appearance());
             SystemClock.sleep(300);
             ui(()->{
-                check(checkThemes(home.sheet.getWindow().getDecorView())==6,"Expected six theme cards");
+                check(checkThemes(home.ui.sheet.getWindow().getDecorView())==6,"Expected six theme cards");
                 for(int dir:new int[]{View.LAYOUT_DIRECTION_LTR,View.LAYOUT_DIRECTION_RTL}){
-                    LinearLayout tile=home.themeTile(4,"أسود وذهبي");
+                    LinearLayout tile=home.settings.themeTile(4,"أسود وذهبي");
                     tile.setLayoutDirection(dir);
                     tile.measure(View.MeasureSpec.makeMeasureSpec(home.d(90),View.MeasureSpec.EXACTLY),
                                  View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
@@ -168,32 +244,41 @@ public final class HomeSmoke extends Instrumentation {
                 }
                 homeKey();
             });
-            ui(()->{checkHome();home.gestures();});
-            ui(()->home.downMenu());
+            ui(()->{checkHome();home.settings.gestures();});
+            ui(()->home.settings.downMenu());
             ui(()->{
-                check(home.sheet.isShowing(),"Down options missing");
-                home.close();home.performSwipe(0,home.d(150),0);
+                check(home.ui.sheet.isShowing()&&home.ui.settingsScreen,"Full-screen down options missing");
+                home.ui.close();home.performSwipe(0,home.d(150),0);
             });
-            ui(()->{check(home.sheet.isShowing(),"Search missing");home.close();});
+            ui(()->{check(home.ui.sheet.isShowing()&&!home.ui.settingsScreen,"Search missing or opened settings");home.ui.close();});
+            ui(()->exerciseMoves(prefs));
             ui(()->{
                 Tile t=home.items.get(0);
-                home.resize(t,2,1);check(home.width(t)==2*home.cw,"Wide tile");
-                home.resize(t,1,1);
-                home.startSelection(t);home.select(home.items.get(1));
-                check(home.chosen.size()==2,"Multi-select");
-                Tile group=combine(home.items,home.chosen);
-                home.completeAction(group);
-                check(group.group(),"Group creation");home.folder(group);
+                home.widgets.resize(t,2,3);
+                check(t.w==1&&t.h==1&&home.grid.width(t)==home.grid.cw,"An app can still be resized");
+                Tile neighbour=home.items.get(1);
+                View retained=home.views.get(neighbour);
+                FrameLayout layer=home.board.layers.get(home.page);
+                check(move(home.items,t,neighbour,true,false),"Move fixture");
+                home.reflow(true,false);
+                check(home.views.get(neighbour)==retained&&home.board.layers.get(home.page)==layer,
+                        "Live reorder recreated page or tile");
+                move(home.items,t,neighbour,false,false);home.reflow(false,false);
+                home.actions.startSelection(t);home.actions.select(home.items.get(1));
+                check(home.actions.chosen.size()==2,"Multi-select");
+                Tile group=combine(home.items,home.actions.chosen);
+                home.actions.completeAction(group);
+                check(group.group(),"Group creation");home.actions.folder(group);
             });
             ui(()->{
-                home.close();split(home.items,home.items.get(0));
+                home.ui.close();split(home.items,home.items.get(0));
                 prefs.edit().putBoolean("dock",true).apply();seedDock(home.items);home.refreshGrid();
                 check(home.dockItems.size()==4,"Pin favorites");
                 for(Tile pin:home.dockItems)check(pin.page==DOCK,"Dock duplicates");
-                home.widgets();
+                home.widgets.widgets();
             });
             ui(()->{
-                home.close();
+                home.ui.close();
                 WidgetHost.FullView widget=new WidgetHost.FullView(home);
                 View child=new View(home);
                 widget.addView(child,40,40);
@@ -201,15 +286,33 @@ public final class HomeSmoke extends Instrumentation {
                                View.MeasureSpec.makeMeasureSpec(270,View.MeasureSpec.EXACTLY));
                 widget.layout(0,0,560,270);
                 check(child.getWidth()==560&&child.getHeight()==270&&widget.getClipToOutline(),"Widget bounds");
+                // A synthetic WidgetHostView makes the view-identity regression
+                // independent of optional third-party widget providers on the AVD.
+                Tile tile=new Tile();tile.widget=991;tile.w=2;tile.h=2;
+                home.widgets.hosts.put(tile.widget,widget);home.items.add(0,tile);home.page=0;home.reflow(false,false);
+                check(home.views.get(tile)==widget&&widget.getParent()==home.board.layers.get(0),"Widget not attached");
+                tile.w=3;tile.h=3;home.reflow(true,false);
+                check(home.views.get(tile)==widget&&widget.getChildAt(0)==child&&widget.getVisibility()==View.VISIBLE,
+                        "Resize replaced or hid widget content");
+                home.actions.options(tile);
+                home.ui.close();home.returnToHome(true);
+                check(home.views.get(tile)==widget&&widget.getVisibility()==View.VISIBLE,"HOME hid resized widget");
+                // Force an interrupted drag to leave the host invisible, then repair.
+                widget.setVisibility(View.INVISIBLE);home.repairHome(false);
+                check(widget.getVisibility()==View.VISIBLE&&widget.getChildAt(0)==child,"Hidden widget did not recover");
+                home.items.remove(tile);home.widgets.hosts.remove(tile.widget);home.reflow(false,false);
                 // Reconstruct the persisted personal layout before a package result is available.
                 home.items.removeIf(t->!t.widget()&&t.apps.get(0).startsWith("-9|"));
-                home.save();home.apps.clear();home.items.clear();home.loaded=false;
-                home.restore();home.restoreLocalApps();home.render(false);
+                home.store.save();home.apps.clear();home.items.clear();home.catalog.loaded=false;
+                String valid=prefs.getString("tiles",null);
+                prefs.edit().putString("tilesPrevious",valid).putString("tiles","[broken").apply();
+                home.store.restore();home.store.restoreLocalApps();home.render(false);
+                check(valid.equals(prefs.getString("tiles",null)),"Did not repair corrupt state");
                 check(!home.apps.isEmpty(),"No launchable apps before cold discovery");
                 homeKey();
                 home.finish();
             });
-            result.putString("stream","SOUL_SMOKE_OK  Cold restore, repeated HOME, interrupted swipe, failed/unchanged/changed scans, themes RTL/LTR, gestures, offline, 6x10, search, resize, groups, dock, widgets\n");
+            result.putString("stream","SOUL_SMOKE_OK  Cold restore, portrait, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, cancel, undo, reduced motion, drag lock, groups, dock, widget identity and snapshot recovery\n");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable ex){
             result.putString("stream","SOUL_SMOKE_FAILED  "+android.util.Log.getStackTraceString(ex));
