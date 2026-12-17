@@ -21,7 +21,7 @@ final class BoardInput {
     private DragEdit edit;
     float x0, y0, grabX, grabY, pageStart, lastX, lastY;
     boolean stopped = true, dragging, sizing, swiping, moved, longHeld, scrollWidget, horizontal;
-    boolean continuingPage, forwardingControl;
+    boolean continuingPage, removing, removeArmed;
     Tile held, hover, combine;
     int edge;
     boolean after, center, previewed;
@@ -192,7 +192,7 @@ final class BoardInput {
 
     void cancelDrag() {
         if (!stopped) {
-            if (!dragging && !swiping && !continuingPage) {
+            if (!dragging && !swiping && !continuingPage && !removing) {
                 long now = SystemClock.uptimeMillis();
                 MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, lastX, lastY, 0);
                 board.dispatchChildren(cancel);
@@ -252,7 +252,8 @@ final class BoardInput {
         sizing = false;
         scrollWidget = false;
         continuingPage = false;
-        forwardingControl = false;
+        removing = removeArmed = false;
+        board.widgetEditor.pressRemove(false);
         home.board.flush();
         if (menu != null) home.actions.options(menu);
     }
@@ -272,13 +273,15 @@ final class BoardInput {
             dragging = sizing = longHeld = true;
             return true;
         }
-        forwardingControl = board.widgetEditor.hitRemove(x, y);
-        if (!forwardingControl) {
-            board.widgetEditor.dismiss();
-            held = hit(x, y);
-            home.handler.postDelayed(hold, Math.max(340, ViewConfiguration.getLongPressTimeout() - 65));
+        if (board.widgetEditor.hitRemove(x, y)) {
+            removing = removeArmed = true;
+            board.widgetEditor.pressRemove(true);
+            return true;
         }
-        return board.dispatchChildren(event) || forwardingControl;
+        board.widgetEditor.dismiss();
+        held = hit(x, y);
+        home.handler.postDelayed(hold, Math.max(340, ViewConfiguration.getLongPressTimeout() - 65));
+        return board.dispatchChildren(event);
     }
 
     boolean dispatch(MotionEvent ev) {
@@ -289,14 +292,18 @@ final class BoardInput {
         if (act == MotionEvent.ACTION_DOWN) return down(ev, x, y);
         if (stopped) return true;
         if (act == MotionEvent.ACTION_CANCEL || act == MotionEvent.ACTION_POINTER_DOWN) {
-            stopChildren(ev);
+            if (!removing) stopChildren(ev);
             if (!dragging && board.offset != 0) board.settle(0);
             finish(false);
             return true;
         }
-        if (forwardingControl) {
-            board.dispatchChildren(ev);
-            if (act == MotionEvent.ACTION_UP) finish(true);
+        if (removing) {
+            if (!board.widgetEditor.hitRemove(x, y)) removeArmed = false;
+            board.widgetEditor.pressRemove(removeArmed);
+            if (act == MotionEvent.ACTION_UP) {
+                if (removeArmed) board.widgetEditor.clickRemove();
+                finish(true);
+            }
             return true;
         }
         float dx = x - x0, dy = y - y0;

@@ -139,6 +139,14 @@ final class WidgetEditor {
         return tile != null && resizeBounds.contains((int) x, (int) y) ? tile : null;
     }
 
+    void pressRemove(boolean pressed) {
+        remove.setPressed(pressed);
+    }
+
+    void clickRemove() {
+        remove.performClick();
+    }
+
     boolean hitRemove(float x, float y) {
         return tile != null && removeBounds.contains((int) x, (int) y);
     }

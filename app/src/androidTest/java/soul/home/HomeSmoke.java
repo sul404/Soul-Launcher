@@ -340,6 +340,11 @@ public final class HomeSmoke extends Instrumentation {
                 Tile tile = home.items.stream().filter(t -> t.widget == 991).findFirst().orElseThrow(() -> new AssertionError("Widget fixture missing"));
                 float x = home.grid.left(tile) + (home.rtl() ? home.grid.width(tile) - 1 : 1);
                 float y = home.grid.top(tile) + 1;
+                check(home.board.widgetEditor.hitRemove(x, y), "The remove position lost its touch area after resize");
+                touch(MotionEvent.ACTION_DOWN, x, y);
+                touch(MotionEvent.ACTION_MOVE, home.board.getWidth() / 2f, home.board.getHeight() / 2f);
+                touch(MotionEvent.ACTION_UP, x, y);
+                check(home.items.contains(tile), "A cancelled remove touch deleted the widget");
                 touch(MotionEvent.ACTION_DOWN, x, y);
                 touch(MotionEvent.ACTION_UP, x, y);
                 check(!home.items.contains(tile) && !home.widgets.hosts.containsKey(tile.widget)
