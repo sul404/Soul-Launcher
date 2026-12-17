@@ -57,15 +57,28 @@ public final class HomeSmoke extends Instrumentation {
                 check(present.containsAll(home.apps.keySet()),"Installed apps omitted");
                 check(home.getPackageManager().checkPermission("android.permission.INTERNET",home.getPackageName())
                         ==android.content.pm.PackageManager.PERMISSION_DENIED,"Internet permission present");
-                String id=home.apps.keySet().iterator().next();
-                while(home.items.size()<68)home.items.add(new Tile(id));
+                // Keep distinct, inactive-profile tiles across real package-change callbacks.
+                // Duplicating a live activity is invalid and reconcile removes it on reload.
+                while(home.items.size()<68){
+                    home.items.add(new Tile("-9|sample.test/.App"+home.items.size()));
+                }
                 home.render(false);
             });
-            ui(()->{check(home.pages>=2,"Overflow pages");swipeLeft();});
+            ui(()->{
+                check(home.pages>=2,"Overflow pages");
+                swipeLeft();
+                check(home.page==1,"Release failed: "+home.page+"/"+home.pages+" sheet="+(home.sheet!=null));
+            });
             SystemClock.sleep(320);
             ui(()->{
-                check(home.page==1,"First swipe did not turn page");
+                check(home.page==1,"After settle: "+home.page+"/"+home.pages+" items="+home.items.size());
+                home.page=home.pages-1;home.render(false);
+                swipeLeft();
+                check(home.sheet!=null&&home.sheet.isShowing(),"No shortcut picker after final page");
+                home.close();
                 home.page=0;home.render(false);
+            });
+            ui(()->{
                 home.settings();
             });
             SystemClock.sleep(300);
