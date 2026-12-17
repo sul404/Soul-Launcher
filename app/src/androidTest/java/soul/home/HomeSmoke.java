@@ -81,11 +81,19 @@ public final class HomeSmoke extends Instrumentation {
         }
         return false;
     }
-    private AppWidgetProviderInfo widgetInfo() {
+    private void seedResizeInfo(Tile tile) {
         AppWidgetProviderInfo info = new AppWidgetProviderInfo();
-        info.provider = new ComponentName(home.getPackageName(), "soul.home.TestWidget");
         info.resizeMode = AppWidgetProviderInfo.RESIZE_BOTH;
-        return info;
+        try {
+            var id = WidgetController.class.getDeclaredField("resizingId");
+            var provider = WidgetController.class.getDeclaredField("resizeProvider");
+            id.setAccessible(true);
+            provider.setAccessible(true);
+            id.setInt(home.widgets, tile.widget);
+            provider.set(home.widgets, info);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("Cannot configure the test widget", failure);
+        }
     }
     private void checkHome(){
         FrameLayout current=home.board.layers.get(0);
@@ -311,7 +319,6 @@ public final class HomeSmoke extends Instrumentation {
                 tile.w=3;tile.h=3;home.reflow(true,false);
                 check(home.views.get(tile)==widget&&widget.getChildAt(0)==child&&widget.getVisibility()==View.VISIBLE,
                         "Resize replaced or hid widget content");
-                widget.setAppWidget(tile.widget, widgetInfo());
                 beginMove(tile);
                 touch(MotionEvent.ACTION_UP, home.grid.left(tile) + home.grid.width(tile) / 2f,
                         home.grid.top(tile) + home.grid.height(tile) / 2f);
@@ -320,6 +327,7 @@ public final class HomeSmoke extends Instrumentation {
                 float y = home.grid.top(tile) + 1;
                 touch(MotionEvent.ACTION_DOWN, x, y);
                 check(home.board.input.sizing, "The visible resize control needs another long press");
+                seedResizeInfo(tile);
                 touch(MotionEvent.ACTION_MOVE, x + (home.rtl() ? home.grid.cw : -home.grid.cw), y);
                 touch(MotionEvent.ACTION_UP, x + (home.rtl() ? home.grid.cw : -home.grid.cw), y);
                 check(tile.w == 2 && home.views.get(tile) == widget, "Direct resize did not keep the live host");

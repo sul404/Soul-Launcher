@@ -3,9 +3,17 @@ plugins {
 }
 def packageNameOverride = providers.gradleProperty("soulAppId").orElse("com.sul404.soul").get()
 def codeOverride = providers.gradleProperty("soulVersionCode").orElse("8").get().toInteger()
+def ciDebugKeystore = providers.environmentVariable("SOUL_CI_DEBUG_KEYSTORE")
 android {
     namespace "soul.home"
     compileSdk 35
+    signingConfigs {
+        debug {
+            if (ciDebugKeystore.isPresent()) {
+                storeFile = file(ciDebugKeystore.get())
+            }
+        }
+    }
     defaultConfig {
         applicationId packageNameOverride
         minSdk 24

@@ -290,12 +290,12 @@ public final class Home extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        setIntent(intent);
         boolean settingsRequested = wantsSettings(intent);
         boolean homeAlreadyVisible = active && !returningFromBackground
                 && ui.sheet == null && !actions.selecting;
         if (!settingsRequested && homeAlreadyVisible) return;
 
-        setIntent(intent);
         if (settingsRequested) {
             board.cancelDrag();
             board.widgetEditor.dismiss();

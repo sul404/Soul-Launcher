@@ -25,6 +25,11 @@ jobs:
           if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
           fi
+          export SOUL_CI_DEBUG_KEYSTORE="$RUNNER_TEMP/soul-debug.keystore"
+          keytool -genkeypair -keystore "$SOUL_CI_DEBUG_KEYSTORE" -alias androiddebugkey \
+            -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 1 \
+            -dname "CN=Soul Launcher CI"
+          echo "SOUL_CI_DEBUG_KEYSTORE=$SOUL_CI_DEBUG_KEYSTORE" >> "$GITHUB_ENV"
           gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lintDebug
       - name: Verify APK and certificate
         run: |
@@ -57,7 +62,7 @@ jobs:
           # Use the same temporary CI certificate as the instrumentation build.
           # No signing key is published. This is for sideload testing only.
           "$tools/zipalign" -f 4 "$unsigned" aligned-release.apk
-          "$tools/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey \
+          "$tools/apksigner" sign --ks "$SOUL_CI_DEBUG_KEYSTORE" --ks-key-alias androiddebugkey \
             --ks-pass pass:android --key-pass pass:android --out "$file" aligned-release.apk
           "$tools/apksigner" verify --verbose --print-certs "$file"
           "$tools/zipalign" -c 4 "$file"
