@@ -46,7 +46,7 @@ def build():
                       if number(p)>=(35,)],"Android SDK platform 35 or newer")
     aapt,aapt2,d8,align,signer = [executable(tools,n) for n in ("aapt","aapt2","d8","zipalign","apksigner")]
     javac = executable(jdk/"bin","javac")
-    app_id, version, original = "com.soul.launcher", 2, None
+    app_id, version, original = "com.sul404.soul", 2, None
     def cert(apk):
         result=run(signer,"verify","--print-certs",apk,capture=True)
         return re.search(r"certificate SHA-256 digest: ([0-9a-fA-F]+)", result).group(1)

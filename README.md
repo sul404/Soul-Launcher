@@ -4,7 +4,7 @@ Android home screen rebuilt from the requested behavior. The project does not co
 
 ## Build on Windows
 
-For a build using the package ID from your old APK, drag **Soul-Launcher-v0.1.0-debug.apk** onto **Build-on-Windows.cmd** after extracting the project. This path uses Python 3, Android Studio's bundled JDK or JAVA_HOME, and an installed Android SDK with platform 35 and build-tools 35 or newer. It checks for a HOME activity and reads the old package ID, version code and signing certificate using the SDK. It writes the result under **build/** and does not install it. Run it in a fresh directory.
+To compare signing certificates, drag **Soul-Launcher-v0.1.0-debug.apk** onto **Build-on-Windows.cmd** after extracting the project. You can also run the script without an APK. This path uses Python 3, Android Studio's bundled JDK or JAVA_HOME, and an installed Android SDK with platform 35 and build-tools 35 or newer. When given a previous build, it checks for a HOME activity and reads the package ID, version code and signing certificate using the SDK. It writes the result under **build/** and does not install it. Run it in a fresh directory.
 
 For a standard Gradle build, open the extracted folder in Android Studio or run the following with JDK 17.
 
@@ -16,7 +16,9 @@ On Linux or macOS, use `sh gradlew` in place of `gradlew.bat`. The Gradle output
 
 ## App identity
 
-The default Gradle application ID **com.soul.launcher** and version code **2** are provisional. Pass `-PsoulAppId=YOUR_ID -PsoulVersionCode=YOUR_CODE` to Gradle if you know the original values. The local build helper reads them automatically when given an APK. It never reads a private key from the APK. Android updates require matching signing credentials and package ID, plus a suitable version code. Hosted test builds use the runner's temporary debug key. They may not update a previous build. Keep your original signing key private and retain your existing installation until compatibility is verified.
+Version **0.2.0** uses application ID **com.sul404.soul** from the original 0.1.0 APK and raises the version code from **1** to **2**. Both Gradle and the Windows build helper use this ID. The Java namespace is `soul.home`.
+
+Android requires matching signing credentials for an in-place update. Compare the certificate with the installed version before updating. A different certificate prevents the update even when the package ID matches. Keep the current installation and its data intact until you verify compatibility. GitHub Actions uses a temporary debug certificate for each runner. For repeatable local test updates, keep using the same local keystore and keep it private.
 
 ## Home
 
@@ -32,6 +34,6 @@ The default Gradle application ID **com.soul.launcher** and version code **2** a
 
 Run the unit tests and verify app launching, widget binding/configuration, resizing, drag cancellation, screen rotation, both languages, package changes, and system-panel behavior on a test device. This is development source, not a verified production release.
 
-## Publish from a Windows computer
+## Build reports
 
-Extract the original archive, then run **Publish-Soul.cmd** in its top directory. It needs Git for Windows. It checks that the public destination sul404/Soul-Launcher has no existing branches or tags, asks before publishing and stages the 39 project files by name in an isolated Git directory under the system temp folder. It never force-pushes. A successful push opens GitHub Actions so you can inspect the build. The helper itself is excluded from the published commit.
+Open [Android APK runs](https://github.com/sul404/Soul-Launcher/actions/workflows/android.yml) and select a run. The Soul-Launcher artifact contains the APK and checksum. Android-reports contains the available test and lint reports.

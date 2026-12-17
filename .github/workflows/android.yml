@@ -1,0 +1,51 @@
+name: Android APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Compile, test and check
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+      - name: Verify APK and certificate
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Soul-Launcher.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs Soul-Launcher.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging Soul-Launcher.apk > badging.txt
+          head -n 2 badging.txt
+          grep -F "package: name='com.sul404.soul'" badging.txt
+          "$tools/aapt" dump xmltree Soul-Launcher.apk AndroidManifest.xml > manifest.txt
+          grep -F 'android.intent.category.HOME' manifest.txt
+          sha256sum Soul-Launcher.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Soul-Launcher
+          path: |
+            Soul-Launcher.apk
+            SHA256SUMS
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Android-reports
+          path: app/build/reports/
+          if-no-files-found: ignore
