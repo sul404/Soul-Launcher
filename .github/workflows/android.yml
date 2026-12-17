@@ -59,11 +59,20 @@ jobs:
           image="system-images;android-35;google_apis;x86_64"
           cli="$ANDROID_HOME/cmdline-tools/latest/bin"
           "$cli/sdkmanager" "emulator" "platform-tools" "$image"
-          echo no | "$cli/avdmanager" create avd -n soul -k "$image" -d pixel_6 --force
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$cli/avdmanager" create avd -n soul -k "$image" -d pixel_6 -p "$ANDROID_AVD_HOME/soul.avd" --force
+          "$cli/avdmanager" list avd
+          if [ ! -f "$ANDROID_AVD_HOME/soul.ini" ] && [ -f "$ANDROID_AVD_HOME/soul.avd/config.ini" ]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/soul.avd" > "$ANDROID_AVD_HOME/soul.ini"
+          fi
+          "$ANDROID_HOME/emulator/emulator" -list-avds
           if [ -e /dev/kvm ] && [ ! -w /dev/kvm ]; then
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           fi
-          "$ANDROID_HOME/emulator/emulator" -avd soul -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -cores 2 > emulator.log 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd soul -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -cores 2 > emulator.log 2>&1 &
           emulator_pid=$!
           trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
           for i in {1..100}; do
@@ -71,6 +80,7 @@ jobs:
             if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
             sleep 2
           done
+          if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" != 1 ]]; then tail -60 emulator.log; exit 1; fi
           adb shell input keyevent 82
           adb install Soul-Launcher.apk
           adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
