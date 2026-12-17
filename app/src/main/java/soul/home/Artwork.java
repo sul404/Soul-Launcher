@@ -3,6 +3,7 @@ package soul.home;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.util.LruCache;
@@ -80,7 +81,9 @@ final class Artwork {
         view.setTag(id);
         Icon known = cache.get(id);
         if (known != null) {
-            view.setImageBitmap(known.pixels);
+            if (!same || !(view.getDrawable() instanceof BitmapDrawable)
+                    || ((BitmapDrawable) view.getDrawable()).getBitmap() != known.pixels)
+                view.setImageBitmap(known.pixels);
             if (!known.refresh) return;
         } else if (!same) view.setImageDrawable(pm.getDefaultActivityIcon());
 

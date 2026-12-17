@@ -15,6 +15,7 @@ import android.view.ViewGroup;
 import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -40,7 +41,6 @@ final class Board extends FrameLayout {
     final WidgetEditor widgetEditor;
     final FrameLayout strip;
     final ArrayList<FrameLayout> layers = new ArrayList<>();
-    final HashMap<Tile, Boolean> tileDock = new HashMap<>();
     final HashMap<Tile, Boolean> tileSelection = new HashMap<>();
     View rail;
     int railColor;
@@ -123,7 +123,6 @@ final class Board extends FrameLayout {
 
     void dropTile(Tile t) {
         View v = home.views.remove(t);
-        tileDock.remove(t);
         tileSelection.remove(t);
         if (v == null) return;
         v.animate().setListener(null).withEndAction(null).cancel();
@@ -230,15 +229,16 @@ final class Board extends FrameLayout {
         boolean selectionChanged = !Objects.equals(tileSelection.get(t), home.actions.selecting);
         AppWidgetHostView cachedWidget = t.widget() ? home.widgets.hosts.get(t.widget) : null;
         boolean detachedWidget = cachedWidget != null && cachedWidget != v && cachedWidget.getParent() != v;
+        boolean resized = old == null || old.width != w || old.height != h;
         boolean recreate = v == null || selectionChanged || detachedWidget
-                || (!t.widget() && (refreshContent || !Objects.equals(tileDock.get(t), dock)
-                || old == null || old.width != w || old.height != h))
-                || (t.widget() && refreshContent && (home.actions.selecting || !home.widgets.hosts.containsKey(t.widget)));
+                || (home.actions.selecting && (refreshContent || resized))
+                || (t.widget() && refreshContent && !home.widgets.hosts.containsKey(t.widget));
+        if (!recreate && !t.widget() && !home.actions.selecting && (refreshContent || resized || !sameParent))
+            home.tiles.bind((LinearLayout) v, t, w, h);
         if (recreate) {
             dropTile(t);
             v = makeTile(t, w, h);
             home.views.put(t, v);
-            tileDock.put(t, dock);
             tileSelection.put(t, home.actions.selecting);
             if (v.getParent() instanceof ViewGroup)((ViewGroup) v.getParent()).removeView(v);
             parent.addView(v, home.at(w, h, x, y));
@@ -248,13 +248,13 @@ final class Board extends FrameLayout {
             if (v.getParent() instanceof ViewGroup)((ViewGroup) v.getParent()).removeView(v);
             parent.addView(v, home.at(w, h, x, y));
             resetTile(v);
-        } else if (old == null || old.width != w || old.height != h || old.leftMargin != x || old.topMargin != y) {
-            boolean slide = animate && !home.grid.reduceMotion && previouslyVisible && !t.widget() && old != null && old.width == w && old.height == h
+        } else if (resized || old.leftMargin != x || old.topMargin != y) {
+            boolean slide = animate && !home.grid.reduceMotion && previouslyVisible && !t.widget() && !resized
                     && (parent == layers.get(home.page) || dock);
             v.animate().setListener(null).withEndAction(null).cancel();
             // For a same-size move, update margins in place and offset the
             // already measured view. No page-wide measure/layout per hover.
-            if (old != null && old.width == w && old.height == h && v.isLaidOut()) {
+            if (!resized && v.isLaidOut()) {
                 old.leftMargin = x;
                 old.topMargin = y;
                 v.offsetLeftAndRight(x - v.getLeft());

@@ -76,13 +76,14 @@ public final class HomeSmoke extends Instrumentation {
     }
 
     private void exercisePager(SharedPreferences prefs){
-        Map<Tile,View> originals=new HashMap<>();
+        Map<Tile,View> originals=new HashMap<>(), images=new HashMap<>();
         ui(()->{
             check(home.pages>=4,"Not enough pages for three swipes");
             check(Artwork.render(new ColorDrawable(Color.TRANSPARENT),48)==null,"Cached invisible icon");
             check(Artwork.render(new ColorDrawable(Color.WHITE),48)!=null,"Discarded visible icon");
             checkPaintedPage(0);
             originals.putAll(home.views);
+            for(Tile t:home.items) images.put(t, ((ViewGroup)home.views.get(t)).getChildAt(0));
         });
         for(int i=1;i<=3;i++){
             final int destination=i;
@@ -105,7 +106,15 @@ public final class HomeSmoke extends Instrumentation {
             check(home.page==3,"Interrupted gestures lost a page");
             homeKey();
             checkPaintedPage(0);
-            check(home.views.equals(originals),"A swipe replaced app views");
+            // Exercise a real catalog refresh as well. The emulator may install
+            // additional apps asynchronously, so check every original view by identity.
+            home.board.refreshApps(home.apps.keySet());
+            home.render(false);
+            for(Tile t:originals.keySet()){
+                check(home.views.get(t)==originals.get(t),"Replaced an app view: "+t.apps);
+                check(((ViewGroup)home.views.get(t)).getChildAt(0)==images.get(t),"Replaced an icon: "+t.apps);
+            }
+            checkPaintedPage(0);
             prefs.edit().putBoolean("mirror",true).apply();
             home.refreshGrid();
         });
