@@ -1,59 +1,52 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-pushd "%~dp0"
-if errorlevel 1 exit /b 1
-set "DEST=https://sul404@github.com/sul404/Soul-Launcher.git"
-set "ACTIONS=https://github.com/sul404/Soul-Launcher/actions"
+pushd "%~dp0" || exit /b 1
+set "DEST=https://github.com/sul404/Soul-Launcher.git"
+set "BASE=b9b237149b8fa799fb4f7e1972257e4dffc3fe75"
 set "STAGE=%TEMP%\SoulLauncher-%RANDOM%-%RANDOM%-%RANDOM%"
-echo Soul Launcher - publish project and start Android APK build.
-echo Destination: https://github.com/sul404/Soul-Launcher (PUBLIC)
-echo Only the 39 named project files are staged. No APK or signing key is included.
-echo Please use a fresh extraction. Choose sul404 in the GitHub sign-in window.
-where git.exe >nul 2>nul
-if errorlevel 1 goto noGit
-if not exist ".github\workflows\android.yml" goto notExtracted
-if not exist "gradle\wrapper\gradle-wrapper.jar" goto notExtracted
+set "rc=1"
+where git.exe >nul 2>nul || goto fail
+if not exist "gradle\wrapper\gradle-wrapper.jar" goto fail
+if not exist ".github\workflows\android.yml" goto fail
 if exist "%STAGE%" goto fail
-mkdir "%STAGE%" || goto fail
-git ls-remote --heads --tags "%DEST%" > "%STAGE%\remote.txt"
-if errorlevel 1 goto fail
-for %%I in ("%STAGE%\remote.txt") do if %%~zI GTR 0 goto occupied
-choice /C YN /N /M "Publish this source to sul404/Soul-Launcher and start the build? [Y/N] "
-if errorlevel 2 goto cancelled
-if not errorlevel 1 goto cancelled
-git init --quiet --initial-branch=main "%STAGE%"
-if errorlevel 1 goto fail
+echo This helper is optional. Use Build-on-Windows.cmd for a local APK.
+echo Destination is the PUBLIC repository sul404/Soul-Launcher on GitHub.
+echo Use a fresh extraction. Only the listed project files will be staged.
+choice /C YN /N /M "Check main and prepare the changes for review? [Y/N] "
+if errorlevel 2 goto end
+if not errorlevel 1 goto end
+git clone --no-checkout --single-branch --branch main "%DEST%" "%STAGE%" || goto fail
 set "GIT_DIR=%STAGE%\.git"
 set "GIT_WORK_TREE=%CD%"
-set "GIT_INDEX_FILE=%STAGE%\.git\index"
-git -c core.autocrlf=false add -f -- ".github/workflows/android.yml" ".gitignore" "Build-on-Windows.cmd" "README.md" "app/build.gradle" "app/src/main/AndroidManifest.xml" "app/src/main/assets/licenses/Lucide.txt" "app/src/main/java/soul/home/Home.java" "app/src/main/java/soul/home/Layout.java" "app/src/main/java/soul/home/Panels.java" "app/src/main/res/drawable/ic_arrow_down.xml" "app/src/main/res/drawable/ic_arrow_left.xml" "app/src/main/res/drawable/ic_arrow_right.xml" "app/src/main/res/drawable/ic_arrow_up.xml" "app/src/main/res/drawable/ic_check.xml" "app/src/main/res/drawable/ic_clock.xml" "app/src/main/res/drawable/ic_hand.xml" "app/src/main/res/drawable/ic_home_line.xml" "app/src/main/res/drawable/ic_menu.xml" "app/src/main/res/drawable/ic_palette.xml" "app/src/main/res/drawable/ic_search.xml" "app/src/main/res/drawable/ic_settings.xml" "app/src/main/res/drawable/ic_shapes.xml" "app/src/main/res/drawable/ic_swap.xml" "app/src/main/res/drawable/ic_undo_2.xml" "app/src/main/res/drawable/soul_mark.xml" "app/src/main/res/values-ar/strings.xml" "app/src/main/res/values/strings.xml" "app/src/main/res/xml/panels.xml" "app/src/test/java/soul/home/LayoutTest.java" "build.gradle" "build_local.py" "gradle.properties" "gradle/LICENSE" "gradle/wrapper/gradle-wrapper.jar" "gradle/wrapper/gradle-wrapper.properties" "gradlew" "gradlew.bat" "settings.gradle"
-if errorlevel 1 goto fail
-git update-index --chmod=+x -- gradlew
-if errorlevel 1 goto fail
-git -c user.name="Soul Launcher" -c user.email="noreply@localhost" commit --quiet -m "Build Soul Launcher 0.2.0 with home grid, widgets and gestures"
-if errorlevel 1 goto fail
-git -c credential.useHttpPath=true push "%DEST%" HEAD:refs/heads/main
-if errorlevel 1 goto fail
-echo Published. Check the Android APK job and download its Soul-Launcher artifact.
-echo %ACTIONS%
-start "" "%ACTIONS%"
+git rev-parse HEAD > "%STAGE%\revision.txt" || goto fail
+set /p CURRENT=<"%STAGE%\revision.txt"
+if not "%CURRENT%"=="%BASE%" goto changed
+git read-tree HEAD || goto fail
+git -c core.autocrlf=false add -f -- ".github/workflows/android.yml" ".gitignore" "Build-on-Windows.cmd" "Publish-Soul.cmd" "README.md" "Verify-on-Windows.cmd" "app/build.gradle" "app/src/androidTest/java/soul/home/HomeSmoke.java" || goto fail
+git -c core.autocrlf=false add -f -- "app/src/main/AndroidManifest.xml" "app/src/main/assets/licenses/Lucide.txt" "app/src/main/java/soul/home/AppCatalog.java" "app/src/main/java/soul/home/AppEntry.java" "app/src/main/java/soul/home/AppPicker.java" "app/src/main/java/soul/home/Artwork.java" "app/src/main/java/soul/home/Board.java" "app/src/main/java/soul/home/BoardInput.java" || goto fail
+git -c core.autocrlf=false add -f -- "app/src/main/java/soul/home/CellIndex.java" "app/src/main/java/soul/home/DragEdit.java" "app/src/main/java/soul/home/GridMetrics.java" "app/src/main/java/soul/home/Home.java" "app/src/main/java/soul/home/HomeUi.java" "app/src/main/java/soul/home/Layout.java" "app/src/main/java/soul/home/Panels.java" "app/src/main/java/soul/home/RemovalGuard.java" || goto fail
+git -c core.autocrlf=false add -f -- "app/src/main/java/soul/home/SettingsUi.java" "app/src/main/java/soul/home/TileActions.java" "app/src/main/java/soul/home/TileRenderer.java" "app/src/main/java/soul/home/WidgetController.java" "app/src/main/java/soul/home/WidgetHost.java" "app/src/main/java/soul/home/WorkspaceCodec.java" "app/src/main/java/soul/home/WorkspaceStore.java" "app/src/main/res/drawable/ic_arrow_down.xml" || goto fail
+git -c core.autocrlf=false add -f -- "app/src/main/res/drawable/ic_arrow_left.xml" "app/src/main/res/drawable/ic_arrow_right.xml" "app/src/main/res/drawable/ic_arrow_up.xml" "app/src/main/res/drawable/ic_check.xml" "app/src/main/res/drawable/ic_clock.xml" "app/src/main/res/drawable/ic_hand.xml" "app/src/main/res/drawable/ic_home_line.xml" "app/src/main/res/drawable/ic_menu.xml" || goto fail
+git -c core.autocrlf=false add -f -- "app/src/main/res/drawable/ic_palette.xml" "app/src/main/res/drawable/ic_search.xml" "app/src/main/res/drawable/ic_settings.xml" "app/src/main/res/drawable/ic_shapes.xml" "app/src/main/res/drawable/ic_swap.xml" "app/src/main/res/drawable/ic_undo_2.xml" "app/src/main/res/drawable/soul_mark.xml" "app/src/main/res/values-ar/strings.xml" || goto fail
+git -c core.autocrlf=false add -f -- "app/src/main/res/values/strings.xml" "app/src/main/res/xml/panels.xml" "app/src/test/java/soul/home/CellIndexTest.java" "app/src/test/java/soul/home/DragEditTest.java" "app/src/test/java/soul/home/HomeGridTest.java" "app/src/test/java/soul/home/LayoutTest.java" "app/src/test/java/soul/home/WorkspaceTest.java" "build.gradle" || goto fail
+git -c core.autocrlf=false add -f -- "build_local.py" "gradle.properties" "gradle/LICENSE" "gradle/wrapper/gradle-wrapper.jar" "gradle/wrapper/gradle-wrapper.properties" "gradlew" "gradlew.bat" "settings.gradle" || goto fail
+git update-index --chmod=+x -- gradlew || goto fail
+git diff --cached --stat || goto fail
+echo Review the changes above. This will publish to main and start Android APK.
+choice /C YN /N /M "Publish the listed changes publicly? [Y/N] "
+if errorlevel 2 goto end
+if not errorlevel 1 goto end
+git -c user.name="Soul Launcher" -c user.email="noreply@localhost" commit -m "Restructure Soul Launcher 0.4.0 and improve workspace recovery" || goto fail
+git -c credential.useHttpPath=true push origin HEAD:refs/heads/main || goto fail
+set "rc=0"
+echo Check https://github.com/sul404/Soul-Launcher/actions
 goto end
-:noGit
-echo Git for Windows is required. Install it from https://git-scm.com/download/win and try again.
-goto end
-:notExtracted
-echo Extract the complete ZIP first. Run this file inside the extracted Soul-Launcher directory.
-goto end
-:occupied
-echo Stopped. GitHub already has a branch or tag. No existing work was changed.
-goto end
-:cancelled
-echo Cancelled.
+:changed
+echo The remote project has changed. No push was made. Merge the changes using Git.
 goto end
 :fail
-echo Could not confirm a successful push. Read the Git message above and check the repository.
-echo No force push is used. Never paste credentials into chat.
+echo The operation did not finish. Check Git for Windows, the extraction and GitHub permissions.
 :end
 popd
 pause
-endlocal
+exit /b %rc%
