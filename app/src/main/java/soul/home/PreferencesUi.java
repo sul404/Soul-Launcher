@@ -32,7 +32,8 @@ final class PreferencesUi {
         TextView value = ui.label(home.settings.dimensionsText(), 20, ui.ink);
         value.setTypeface(Typeface.DEFAULT_BOLD);
         value.setTextDirection(View.TEXT_DIRECTION_LTR);
-        text.addView(value);
+        value.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        text.addView(value, -2, -2);
         ui.space(text, 9);
         if (edit) text.addView(ui.button(tr("تعديل الشبكة", "Edit grid"), home.settings::gridMenu, true), home.d(128), home.d(48));
         else text.addView(ui.label(tr("صفحة ", "Page ") + (home.page+1) + " / " + home.pages, 14, ui.muted));

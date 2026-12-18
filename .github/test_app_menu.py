@@ -12,9 +12,30 @@ def adb(*args):
     return subprocess.check_output(["adb", "shell", *map(str, args)], text=True, timeout=20)
 
 
-def tree():
-    adb("uiautomator", "dump", "/sdcard/menu.xml")
-    return list(ET.fromstring(adb("cat", "/sdcard/menu.xml")).iter("node"))
+def tree(ready):
+    # A null accessibility root during a window transition can leave the
+    # previous XML file on disk even if uiautomator exits successfully.
+    deadline = time.monotonic() + 18
+    last = None
+    while time.monotonic() < deadline:
+        adb("rm", "-f", "/sdcard/menu.xml")
+        try:
+            adb("uiautomator", "dump", "/sdcard/menu.xml")
+            xml = adb("cat", "/sdcard/menu.xml")
+            nodes = list(ET.fromstring(xml).iter("node"))
+        except (subprocess.CalledProcessError, ET.ParseError) as exc:
+            last = str(exc)
+        else:
+            if nodes and ready(nodes):
+                return nodes
+            last = [(n.get("package"), n.get("text")) for n in nodes[:12]]
+        time.sleep(.25)
+    raise AssertionError(("No fresh matching window", last))
+
+
+def includes(nodes, label):
+    return any(n.get("package") == APP and label in (n.get("content-desc"), n.get("text"))
+               for n in nodes)
 
 
 def locate(label, nodes):
@@ -29,15 +50,16 @@ def locate(label, nodes):
 for action in ("App info", "Uninstall"):
     adb("input", "keyevent", "HOME")
     time.sleep(1)
-    x, y = locate("SoulMenuProbe", tree())
+    x, y = locate("SoulMenuProbe", tree(lambda nodes: includes(nodes, "SoulMenuProbe")))
     adb("input", "swipe", x, y, x, y, 850)
-    menu = tree()
+    menu = tree(lambda nodes: includes(nodes, "App info") and includes(nodes, "Uninstall"))
     locate("App info", menu)
     locate("Uninstall", menu)
     # The only tap in this test targets an action inside the launcher itself.
     adb("input", "tap", *locate(action, menu))
     time.sleep(1)
-    dialog = tree()
+    dialog = tree(lambda nodes: all(n.get("package") != APP for n in nodes)
+                  and any("SoulMenuProbe" in n.get("text", "") for n in nodes))
     packages = {n.get("package") for n in dialog}
     labels = [n.get("text", "") for n in dialog]
     assert any("SoulMenuProbe" in s for s in labels), (packages, labels)
