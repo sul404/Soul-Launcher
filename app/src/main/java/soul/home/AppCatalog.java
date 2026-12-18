@@ -35,6 +35,7 @@ final class AppCatalog {
     final LauncherApps launcher;
     final ExecutorService worker = Executors.newSingleThreadExecutor();
     final Set<String> changedPackages = new HashSet<>();
+    private java.util.concurrent.Future<?> scan;
     int epoch, failures;
     private final RemovalGuard removals = new RemovalGuard();
     private final Set<String> inFlight = new HashSet<>();
@@ -42,6 +43,8 @@ final class AppCatalog {
 
     void suspend() {
         epoch++;
+        if (scan != null) scan.cancel(true);
+        scan = null;
         if (loading) {
             changedPackages.addAll(inFlight);
             inFlight.clear();
@@ -153,7 +156,7 @@ final class AppCatalog {
         scanRevision = revision;
         inFlight.clear();
         inFlight.addAll(changed);
-        worker.execute(() -> {
+        scan = worker.submit(() -> {
             Scan result = null;
             try {
                 result = discover(known, rankApps);
@@ -215,6 +218,7 @@ final class AppCatalog {
         }
         boolean hasExternalApp = false;
         for (LauncherActivityInfo activity : found) {
+            if (Thread.currentThread().isInterrupted()) return null;
             AppEntry e = new AppEntry(activity, serial);
             if (e.pkg.equals(home.getPackageName()) && !user.equals(me)) continue;
             if (!e.pkg.equals(home.getPackageName())) hasExternalApp = true;
@@ -229,6 +233,7 @@ final class AppCatalog {
         String prefix = serial + "|";
         Set<String> checked = new HashSet<>();
         for (String id : known) {
+            if (Thread.currentThread().isInterrupted()) return null;
             if (!id.startsWith(prefix) || result.found.containsKey(id)) continue;
             ComponentName c = ComponentName.unflattenFromString(id.substring(prefix.length()));
             if (c == null) {
@@ -286,6 +291,7 @@ final class AppCatalog {
     void finishScan(int token, Scan result, Set<String> changed, boolean sortNow) {
         if (home.isDestroyed() || token != epoch) return;
         loading = false;
+        scan = null;
         inFlight.clear();
         if (scanRevision != revision) {
             changedPackages.addAll(changed);
@@ -345,7 +351,10 @@ final class AppCatalog {
                 affected.add(e.id);
             }
         }
-        for (String id : result.removed) home.artwork.remove(id);
+        for (String id : result.removed) {
+            home.artwork.remove(id);
+            home.prefs.edit().remove("favorite:" + id).remove("alias:" + id).apply();
+        }
         home.apps.clear();
         home.apps.putAll(result.found);
         boolean layoutChanged = reconcile(home.items, home.apps.keySet(), result.removed, sortNow);

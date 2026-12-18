@@ -16,6 +16,12 @@ import static soul.home.Layout.DOCK;
 
 /** Bind app and folder contents without detaching their views on catalog updates. */
 final class TileRenderer {
+    private static final android.graphics.ColorMatrixColorFilter GRAY;
+    static {
+        android.graphics.ColorMatrix gray = new android.graphics.ColorMatrix();
+        gray.setSaturation(0);
+        GRAY = new android.graphics.ColorMatrixColorFilter(gray);
+    }
     private final Home home;
 
     TileRenderer(Home home) {
@@ -24,6 +30,8 @@ final class TileRenderer {
 
     private void bindIcon(ImageView image, String id) {
         home.artwork.load(image, home.apps.get(id));
+        if (home.grid.mono) image.setColorFilter(GRAY);
+        else image.clearColorFilter();
     }
 
     View appView(Tile t, int w, int h) {

@@ -8,6 +8,7 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.VelocityTracker;
 import android.widget.ImageView;
 import soul.home.Layout.Tile;
 
@@ -31,6 +32,44 @@ final class BoardInput {
     int edge, vacant = -1, dockSlot = -1, dockSize;
     private int grabColumn, grabBottom;
     boolean after, center, previewed;
+    private VelocityTracker velocity;
+    private long tapTime;
+    private float tapX, tapY;
+    private View pressedIcon;
+
+    private void press(Tile tile) {
+        if (tile == null || tile.widget() || home.grid.reduceMotion || home.actions.selecting
+                || !home.prefs.getBoolean("pressFeedback", false)) return;
+        View container = home.views.get(tile);
+        if (!(container instanceof android.view.ViewGroup)) return;
+        pressedIcon = ((android.view.ViewGroup) container).getChildAt(0);
+        if (pressedIcon != null) pressedIcon.animate().scaleX(.92f).scaleY(.92f)
+                .setDuration(home.motion.duration(85)).setInterpolator(Board.TILE_EASING).start();
+    }
+
+    private void releasePress() {
+        if (pressedIcon == null) return;
+        pressedIcon.animate().scaleX(1f).scaleY(1f).setDuration(home.motion.duration(120))
+                .setInterpolator(Board.TILE_EASING).start();
+        pressedIcon = null;
+    }
+
+    private void blankTap(MotionEvent event) {
+        int action = home.prefs.getInt("doubleTap", Layout.NONE);
+        if (action == Layout.NONE || home.actions.selecting || home.ui.sheet != null) return;
+        long now = event.getEventTime();
+        long gap = now - tapTime;
+        int radius = ViewConfiguration.get(home).getScaledDoubleTapSlop();
+        if (tapTime != 0 && gap > 0 && gap <= ViewConfiguration.getDoubleTapTimeout()
+                && Math.hypot(tapX - x0, tapY - y0) <= radius) {
+            tapTime = 0;
+            home.performAction(action);
+        } else {
+            tapTime = now;
+            tapX = x0;
+            tapY = y0;
+        }
+    }
     final int slop;
     BoardInput(Board board, Home home) {
         this.board = board;
@@ -62,10 +101,12 @@ final class BoardInput {
     private void beginHold() {
         if (longHeld || stopped || swiping || home.ui.sheet != null || !home.active || scrollWidget) return;
         longHeld = true;
+        releasePress();
+        tapTime = 0;
         MotionEvent cancel = MotionEvent.obtain(SystemClock.uptimeMillis(), SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, x0, y0, 0);
         board.dispatchChildren(cancel);
         cancel.recycle();
-        home.board.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        home.motion.tick(HapticFeedbackConstants.LONG_PRESS);
         if (home.actions.selecting) {
             if (held != null) home.actions.select(held);
             return;
@@ -154,8 +195,8 @@ final class BoardInput {
             combine = hover;
             View v = home.views.get(hover);
             if (v != null && !home.grid.reduceMotion) v.animate().scaleX(.86f).scaleY(.86f)
-                    .setDuration(140).setInterpolator(Board.TILE_EASING).start();
-            board.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                    .setDuration(home.motion.duration(140)).setInterpolator(Board.TILE_EASING).start();
+            home.motion.tick(HapticFeedbackConstants.CLOCK_TICK);
             board.invalidate();
         } else if (proposal != null) {
             preview.show(proposal);
@@ -189,7 +230,7 @@ final class BoardInput {
         home.handler.removeCallbacks(over);
         View v = home.views.get(combine);
         if (v != null && !home.grid.reduceMotion) v.animate().scaleX(1).scaleY(1)
-                .setDuration(Board.TILE_DURATION).setInterpolator(Board.TILE_EASING).start();
+                .setDuration(home.motion.duration(Board.TILE_DURATION)).setInterpolator(Board.TILE_EASING).start();
         hover = combine = null;
         proposal = null;
         pendingSlot = pendingPage = -2;
@@ -273,6 +314,7 @@ final class BoardInput {
     }
 
     void cancelDrag() {
+        tapTime = 0;
         if (!stopped) {
             if (!dragging && !swiping && !continuingPage && !removing) {
                 long now = SystemClock.uptimeMillis();
@@ -286,6 +328,8 @@ final class BoardInput {
     }
 
     void finish(boolean commit) {
+        releasePress();
+        if (!commit || swiping || continuingPage || dragging || removing) tapTime = 0;
         home.handler.removeCallbacks(hold);
         home.handler.removeCallbacks(flip);
         edge = 0;
@@ -323,6 +367,10 @@ final class BoardInput {
         }
         if (sizing) home.widgets.finishResize();
         dragging = false;
+        if (velocity != null) {
+            velocity.recycle();
+            velocity = null;
+        }
         stopped = true;
         swiping = false;
         held = null;
@@ -337,6 +385,9 @@ final class BoardInput {
 
     private boolean down(MotionEvent event, float x, float y) {
         if (!stopped) cancelDrag();
+        home.motion.interact();
+        velocity = VelocityTracker.obtain();
+        velocity.addMovement(event);
         x0 = x;
         y0 = y;
         moved = stopped = swiping = longHeld = scrollWidget = false;
@@ -357,7 +408,9 @@ final class BoardInput {
         }
         board.widgetEditor.dismiss();
         held = hit(x, y);
-        home.handler.postDelayed(hold, ViewConfiguration.getLongPressTimeout());
+        if (held != null) tapTime = 0;
+        press(held);
+        home.handler.postDelayed(hold, home.motion.holdTime);
         return board.dispatchChildren(event);
     }
 
@@ -368,6 +421,7 @@ final class BoardInput {
         int act = ev.getActionMasked();
         if (act == MotionEvent.ACTION_DOWN) return down(ev, x, y);
         if (stopped) return true;
+        if (velocity != null) velocity.addMovement(ev);
         if (act == MotionEvent.ACTION_CANCEL || act == MotionEvent.ACTION_POINTER_DOWN) {
             if (!removing) stopChildren(ev);
             if (!dragging && board.offset() != 0) board.settle(0);
@@ -395,6 +449,7 @@ final class BoardInput {
             }
             if (!swiping && !scrollWidget && Math.hypot(dx, dy) > slop) {
                 home.handler.removeCallbacks(hold);
+                releasePress();
                 horizontal = Math.abs(dx) > Math.abs(dy);
                 if (continuingPage && !horizontal) return true;
                 if (!home.actions.selecting && held != null && held.widget() && !horizontal) scrollWidget = true;
@@ -420,17 +475,27 @@ final class BoardInput {
                 return true;
             }
             if (swiping || continuingPage) {
-                if (swiping && Math.abs(horizontal ? dx : dy) > Math.max(slop * 2, home.d(42))) {
+                float speed = 0;
+                if (velocity != null) {
+                    velocity.computeCurrentVelocity(1000, ViewConfiguration.get(home).getScaledMaximumFlingVelocity());
+                    speed = horizontal ? velocity.getXVelocity() : velocity.getYVelocity();
+                }
+                int neighbor = home.page + (dx < 0 ? board.direction() : -board.direction());
+                boolean hasPage = horizontal && neighbor >= 0 && neighbor < home.pages;
+                if (swiping && MotionPolicy.commit(horizontal ? dx : dy, speed, slop, home.density,
+                        board.getWidth(), hasPage)) {
                     float end = pageStart + dx;
                     boolean stayedOnDestination = continuingPage
                             && (Math.abs(end) < home.d(42) || Math.signum(end) != Math.signum(dx));
                     if (horizontal && stayedOnDestination) board.settle(0);
-                    else home.performSwipe(horizontal ? dx : 0, horizontal ? 0 : dy, x0);
+                    else home.performSwipe(horizontal ? dx : 0, horizontal ? 0 : dy, x0, speed);
                 } else board.settle(0);
                 finish(true);
                 return true;
             }
+            boolean blank = held == null && Math.hypot(dx, dy) <= slop;
             boolean result = board.dispatchChildren(ev);
+            if (blank) blankTap(ev);
             finish(true);
             return result;
         }

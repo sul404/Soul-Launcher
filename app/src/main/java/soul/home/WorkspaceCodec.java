@@ -118,6 +118,43 @@ final class WorkspaceCodec {
         return new ArrayList<>();
     }
 
+    // Store the positions on screen even if the item had never been dragged.
+    static String capture(List<Tile> live, int rows) {
+        List<Tile> copy = decode(encode(live));
+        if (copy == null || copy.size() != live.size()) return null;
+        for (int i = 0; i < copy.size(); i++) {
+            Tile t = live.get(i);
+            if (t.page != Layout.DOCK) copy.get(i).cell = GridPlacement.Cell.of(t, rows);
+        }
+        return encode(copy);
+    }
+
+    // Only the current inventory is authoritative. Deleted widget IDs cannot
+    // be rebound. Additions retain their own grouping and widget sizes.
+    static List<Tile> mergeSaved(String raw, List<Tile> live) {
+        List<Tile> snapshot = decode(raw);
+        List<Tile> additions = decode(encode(live));
+        if (snapshot == null || snapshot.isEmpty() || additions == null || live.isEmpty()) return null;
+        Set<String> current = inventory(live);
+        Set<String> remaining = new HashSet<>(current);
+        ArrayList<Tile> result = new ArrayList<>();
+        int pins = 0;
+        for (List<Tile> source : java.util.Arrays.asList(snapshot, additions)) {
+            for (Tile tile : source) {
+                if (tile.widget()) {
+                    if (!remaining.remove("widget:" + tile.widget)) continue;
+                } else {
+                    tile.apps.removeIf(id -> !remaining.remove(id));
+                    if (tile.apps.isEmpty()) continue;
+                    if (!tile.group()) tile.name = "";
+                    if (tile.pinned && ++pins > MAX_PINS) tile.pinned = false;
+                }
+                result.add(tile);
+            }
+        }
+        return remaining.isEmpty() && current.equals(inventory(result)) ? result : null;
+    }
+
     static Set<String> inventory(List<Tile> tiles) {
         Set<String> ids = new HashSet<>();
         for (Tile t : tiles) {

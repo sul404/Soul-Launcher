@@ -131,6 +131,121 @@ public final class HomeSmoke extends Instrumentation {
         });
     }
 
+    private <T extends View> T findControl(View v, Class<T> kind) {
+        if (kind.isInstance(v)) return kind.cast(v);
+        if (v instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)v;
+            for(int i=0;i<group.getChildCount();i++) {
+                T found=findControl(group.getChildAt(i),kind);
+                if(found!=null)return found;
+            }
+        }
+        return null;
+    }
+
+    private void capture(String screen) {
+        SystemClock.sleep(325);
+        ui(() -> {
+            View v=home.ui.sheet.getWindow().getDecorView();
+            check(v.getWidth()>0 && v.getHeight()>0,"Unmeasured settings");
+            Bitmap image=Bitmap.createBitmap(v.getWidth(),v.getHeight(),Bitmap.Config.ARGB_8888);
+            v.draw(new Canvas(image));
+            try(java.io.FileOutputStream file=new java.io.FileOutputStream(
+                    new java.io.File(home.getCacheDir(),screen+".png"))) {
+                check(image.compress(Bitmap.CompressFormat.PNG,100,file),"Screen encoding");
+            } catch(java.io.IOException failed) { throw new AssertionError(failed); }
+            image.recycle();
+        });
+    }
+
+    private void exerciseOptions(SharedPreferences prefs) {
+        ui(() -> {
+            home.settings.settings();
+            check(home.ui.settingsScreen && findControl(home.ui.sheet.getWindow().getDecorView(),GridPreview.class)!=null,
+                    "Missing preview");
+        });
+        capture("home-settings");
+        ui(() -> home.settings.options.motion());
+        capture("motion");
+        ui(() -> {
+            View v=home.ui.sheet.getWindow().getDecorView();
+            check(containsText(v,home.tr("متوازنة","Balanced")),"Missing speed control");
+            prefs.edit().putInt("motionSpeed",0).putBoolean("pressFeedback",true)
+                    .putBoolean("rememberPage",true).putBoolean("mono",true).putInt("indicator",1).apply();
+            home.ui.close();
+            home.refreshGrid();
+            check(home.motion.duration(200)==144,"Motion speed");
+            home.board.jumpTo(1);
+            home.returnToHome(false);
+            check(home.page==1&&containsText(home.dots,"2 / "+home.pages),"Did not retain page and fraction");
+            home.board.jumpTo(0);
+            ImageView icon=findControl(home.views.get(home.items.get(0)),ImageView.class);
+            check(icon!=null && icon.getColorFilter()!=null,"Grayscale not applied");
+            prefs.edit().remove("motionSpeed").remove("pressFeedback").remove("rememberPage")
+                    .remove("mono").remove("indicator").apply();
+            home.refreshGrid();
+            check(icon.getColorFilter()==null,"Filter was not cleared");
+            home.settings.options.surfaces();
+        });
+        capture("details");
+        ui(() -> {
+            home.settings.options.search();
+            home.settings.options.taps();
+            home.settings.saved();
+            home.settings.gridMenu();
+            check(home.settings.updateSample!=null,"Grid preview detached");
+            home.settings.appearance();
+            check(home.settings.updateSample==null,"Stale grid preview");
+            home.ui.close();
+            AppEntry probe=home.apps.values().stream().filter(a->a.pkg.equals(getContext().getPackageName()))
+                    .findFirst().get();
+            prefs.edit().putBoolean("autoKeyboard",false).putBoolean("webSearch",false)
+                    .putString("alias:"+probe.id,"إختِبـار واحد").putBoolean("favorite:"+probe.id,true).apply();
+            home.picker.search();
+            View root=home.ui.sheet.getWindow().getDecorView();
+            ListView list=findControl(root,ListView.class);
+            EditText input=findControl(root,EditText.class);
+            check(list.getItemAtPosition(0)==probe,"Favorite not first");
+            input.setText("اختبار واحد");
+            check(list.getCount()==1&&list.getItemAtPosition(0)==probe,"Arabic alias");
+            input.setText("xxxx_no_app_xxxx");
+            check(list.getCount()==0,"Web fallback ignored local-only option");
+            home.ui.close();
+            prefs.edit().remove("autoKeyboard").remove("webSearch").remove("alias:"+probe.id)
+                    .remove("favorite:"+probe.id).apply();
+            home.ar=true;
+            home.settings.settings();
+            home.ui.sheet.getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        });
+        capture("settings-ar");
+        ui(() -> {
+            home.ui.close();
+            home.ar=Locale.getDefault().getLanguage().equals("ar");
+            home.board.jumpTo(home.pages-1);
+            prefs.edit().putInt("doubleTap",SETTINGS).apply();
+            float x=home.board.getWidth()*.5f, y=home.grid.startTop+home.grid.ch/2f;
+            check(home.board.input.hit(x,y)==null,"Expected a gap for double tap");
+            touch(MotionEvent.ACTION_DOWN,x,y);touch(MotionEvent.ACTION_UP,x,y);
+        });
+        SystemClock.sleep(55);
+        ui(() -> {
+            float x=home.board.getWidth()*.5f, y=home.grid.startTop+home.grid.ch/2f;
+            touch(MotionEvent.ACTION_DOWN,x,y);touch(MotionEvent.ACTION_UP,x,y);
+            check(home.ui.settingsScreen,"Empty-space double tap did not open settings");
+            prefs.edit().remove("doubleTap").apply();
+            homeKey();
+            home.widgets.widgets();
+            home.settings.options.motion();
+        });
+        SystemClock.sleep(380);
+        ui(() -> {
+            check(home.settings.current==SettingsUi.Page.MOTION &&
+                    containsText(home.ui.sheet.getWindow().getDecorView(),home.tr("متوازنة","Balanced")),
+                    "Late widget response replaced a new panel");
+            homeKey();
+        });
+    }
+
     private void checkFolder(){
         Dialog folder=home.ui.sheet;
         check(folder!=null && folder.isShowing(),"Missing folder");
@@ -530,6 +645,7 @@ public final class HomeSmoke extends Instrumentation {
                 home.render(false);
             });
             exercisePager(prefs);
+            exerciseOptions(prefs);
             ui(()->{
                 check(home.pages>=2,"Overflow pages");
                 swipeLeft();
@@ -778,7 +894,7 @@ public final class HomeSmoke extends Instrumentation {
                 home.finish();
             });
             IconStore.io.submit(() -> {}).get(10, java.util.concurrent.TimeUnit.SECONDS);
-            result.putString("stream","SOUL_SMOKE_OK  Empty page removal, painted 3x3 logo, hold before release, menu-to-drag, folder glass and transitions, search reveal, folder dwell, independent previews, cold restore, portrait, three swipes each way, interrupted swipes, painted icons, mirrored pages, headerless folder Back/outside, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, exact empty cells, cross-page release, reload, cancel, undo, reduced motion, drag lock, groups, dock, inline widget resize and removal, widget identity and snapshot recovery\n");
+            result.putString("stream","SOUL_SMOKE_OK  Motion speeds, preview, alias, pinned search, offline search, double tap, widget cancellation, page memory, grayscale, empty page removal, painted 3x3 logo, hold before release, menu-to-drag, folder glass and transitions, search reveal, folder dwell, independent previews, cold restore, portrait, three swipes each way, interrupted swipes, painted icons, mirrored pages, headerless folder Back/outside, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, exact empty cells, cross-page release, reload, cancel, undo, reduced motion, drag lock, groups, dock, inline widget resize and removal, widget identity and snapshot recovery\n");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable ex){
             result.putString("stream","SOUL_SMOKE_FAILED  "+android.util.Log.getStackTraceString(ex));

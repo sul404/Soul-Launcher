@@ -70,7 +70,7 @@ final class TileActions {
     }
 
     void folder(Tile group) {
-        int columns = Math.min(3, group.apps.size());
+        int columns = Math.min(2 + home.prefs.getInt("folderColumns", 1), group.apps.size());
         if (columns < 2) return;
         GridLayout grid = new GridLayout(home);
         grid.setColumnCount(columns);

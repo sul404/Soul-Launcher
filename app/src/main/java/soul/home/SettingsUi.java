@@ -31,11 +31,15 @@ import static soul.home.Layout.seedDock;
 final class SettingsUi {
     private final Home home;
 
+    final PreferencesUi options;
+    Runnable updateSample;
+
     SettingsUi(Home home) {
+        options = new PreferencesUi(home);
         this.home = home;
     }
 
-    enum Page { MAIN, GRID, APPEARANCE, USAGE, SORT, GESTURES, DOWN, PANELS, WIDGETS }
+    enum Page { MAIN, GRID, APPEARANCE, USAGE, SORT, GESTURES, DOWN, PANELS, WIDGETS, MOTION, SURFACES, SEARCH, TAPS, SAVED }
     Page current = Page.MAIN;
 
     void restore(String name) {
@@ -54,6 +58,11 @@ final class SettingsUi {
             case DOWN: downMenu(); break;
             case PANELS: panelSettings(); break;
             case WIDGETS: home.widgets.widgets(); break;
+            case MOTION: options.motion(); break;
+            case SURFACES: options.surfaces(); break;
+            case SEARCH: options.search(); break;
+            case TAPS: options.taps(); break;
+            case SAVED: saved(); break;
             default: settings();
         }
     }
@@ -79,15 +88,22 @@ final class SettingsUi {
             return;
         }
         LinearLayout l = home.ui.settingsPage(Page.MAIN, home.tr("إعدادات سول", "Soul settings"), null);
+        options.preview(l, true);
         LinearLayout quick = home.ui.line(false);
         quickAction(quick, R.drawable.ic_shapes, home.tr("ودجات", "Widgets"), home.widgets::widgets);
         quickAction(quick, R.drawable.ic_check, home.tr("تحديد", "Select"), () -> home.actions.startSelection(null));
         quickAction(quick, R.drawable.ic_palette, home.tr("المظهر", "Appearance"), this::appearance);
         l.addView(quick, -1, -2);
-        home.ui.space(l, 13);
-        home.ui.row(l, R.drawable.ic_menu, home.tr("الشبكة والأيقونات", "Grid & icons"), dimensionsText(), this::gridMenu);
-        home.ui.row(l, R.drawable.ic_hand, home.tr("إيماءات السحب", "Gestures"), null, this::gestures);
+        home.ui.section(l, home.tr("التخصيص", "Personalization"));
+        home.ui.row(l, R.drawable.ic_shapes, home.tr("تفاصيل الشاشة", "Home details"),
+                home.tr("الأيقونات، الدوك، المجلدات والودجات", "Icons, dock, folders and widgets"), options::surfaces);
+        home.ui.row(l, R.drawable.ic_hand, home.tr("إيماءات السحب", "Gestures"),
+                home.tr("السحب والنقر المزدوج", "Swipes and double-tap"), this::gestures);
+        home.ui.row(l, R.drawable.ic_swap, home.tr("الحركة واللمس", "Motion & touch"), options.speed(), options::motion);
+        home.ui.row(l, R.drawable.ic_search, home.tr("البحث والاختصارات", "Search & shortcuts"), null, options::search);
+        home.ui.section(l, home.tr("إدارة الشاشة", "Manage Home"));
         home.ui.row(l, R.drawable.ic_clock, home.tr("ترتيب التطبيقات", "Arrange apps"), null, this::sorting);
+        home.ui.row(l, R.drawable.ic_menu, home.tr("حفظ واسترجاع الترتيب", "Save & restore layout"), null, this::saved);
         if (home.store.canUndo()) home.ui.row(l, R.drawable.ic_undo_2, home.tr("تراجع عن آخر تعديل", "Undo last layout change"), null, home.store::undo);
         home.ui.row(l, R.drawable.ic_home_line, home.tr("المشغّل الافتراضي", "Default home"), null, () -> {
             home.ui.close();
@@ -104,6 +120,7 @@ final class SettingsUi {
         TextView label = home.ui.label(text, 13, home.ui.ink);
         label.setGravity(Gravity.CENTER);
         v.addView(label, -1, -2);
+        home.ui.feedback(v, 20, home.ui.selected);
         v.setOnClickListener(x -> action.run());
         home.ui.equal(l, v, 78);
     }
@@ -114,6 +131,7 @@ final class SettingsUi {
 
     void gridMenu() {
         LinearLayout l = home.ui.settingsPage(Page.GRID, home.tr("الشبكة والأيقونات", "Grid & icons"), this::settings);
+        options.preview(l, false);
         stepper(l, home.tr("الأعمدة", "Columns"), "cols", 5, 3, 6, 1);
         stepper(l, home.tr("الصفوف", "Rows"), "rows", 7, 4, 10, 1);
         stepper(l, home.tr("حجم الأيقونات", "Icon size"), "icon", 84, 60, 100, 4);
@@ -128,7 +146,6 @@ final class SettingsUi {
             home.store.save();
         });
         home.ui.toggle(l, R.drawable.ic_hand, home.tr("قفل السحب على الشاشة", "Lock dragging on Home"), "lockDrag", false, home.grid::dimensions);
-        home.ui.toggle(l, R.drawable.ic_swap, home.tr("تقليل الحركة", "Reduce motion"), "reduceMotion", false, home.grid::dimensions);
         home.ui.section(l, home.tr("كل تطبيق ومجلد يشغل خانة واحدة. تقدر تغيّر مساحة الودجات فقط.", "Apps and folders occupy one cell. Only widgets can span multiple cells."));
     }
 
@@ -268,6 +285,36 @@ final class SettingsUi {
         home.ui.row(help, R.drawable.ic_check, home.tr("الاحتفاظ بالترتيب الحالي", "Keep current order"), null, home.ui::close);
     }
 
+    void saved() {
+        LinearLayout l = home.ui.settingsPage(Page.SAVED, home.tr("الترتيب المحفوظ", "Saved layout"), this::settings);
+        home.ui.section(l, home.tr("نسخة محلية لمواقع التطبيقات والمجلدات والودجات. تبقى قياسات الشبكة الحالية. التطبيقات الجديدة تبقى موجودة.",
+                "Save positions, folders and widgets on this device. Restoring uses your current grid and keeps new apps."));
+        long time = home.prefs.getLong("savedAt", 0);
+        if (time > 0) {
+            String date = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,
+                    java.text.DateFormat.SHORT).format(new java.util.Date(time));
+            home.ui.row(l, R.drawable.ic_undo_2, home.tr("استرجاع الترتيب","Restore layout"), date,
+                    () -> confirmLayout(true));
+        }
+        home.ui.row(l, R.drawable.ic_check, time == 0 ? home.tr("حفظ الترتيب الحالي","Save current layout")
+                : home.tr("استبدال النسخة المحفوظة","Replace saved layout"), null, () -> {
+            if (time > 0) confirmLayout(false);
+            else home.store.checkpoint();
+        });
+        if (home.store.canUndo()) home.ui.row(l, R.drawable.ic_undo_2,
+                home.tr("تراجع عن آخر تعديل","Undo last layout change"), null, home.store::undo);
+    }
+
+    private void confirmLayout(boolean restore) {
+        LinearLayout l = home.ui.sheet(home.tr("الترتيب المحفوظ","Saved layout"), .4f, this::saved);
+        home.ui.section(l, restore ? home.tr("تسترجع الترتيب المحفوظ؟ تقدر تتراجع عن التغيير.", "Restore your saved positions? You can undo this change.")
+                : home.tr("تستبدل النسخة السابقة بترتيبك الحالي؟", "Replace the saved layout with the current one?"));
+        l.addView(home.ui.button(restore ? home.tr("استرجاع","Restore") : home.tr("استبدال","Replace"),
+                restore ? home.store::restoreCheckpoint : home.store::checkpoint, true), -1,home.d(50));
+        home.ui.space(l,8);
+        l.addView(home.ui.button(home.tr("إلغاء","Cancel"),this::saved,false), -1,home.d(50));
+    }
+
     void sorting() {
         LinearLayout l = home.ui.settingsPage(Page.SORT, home.tr("ترتيب التطبيقات", "Arrange apps"), this::settings);
         home.ui.row(l, R.drawable.ic_clock, home.tr("حسب الاستخدام", "By usage"), null, () -> {
@@ -299,6 +346,8 @@ final class SettingsUi {
         home.ui.row(l, R.drawable.ic_arrow_down, home.tr("سحب للأسفل", "Swipe down"), downLabel(home.prefs.getInt("down", DOWN_SEARCH)), this::downMenu);
         if (!Panels.connected() && needsPanel(home.prefs.getInt("down", DOWN_SEARCH)))
             home.ui.row(l, R.drawable.ic_hand, home.tr("تفعيل لوحات النظام", "Enable system panels"), null, this::panelSettings);
+        home.ui.row(l, R.drawable.ic_hand, home.tr("نقرتان على فراغ","Double-tap empty space"), null, options::taps);
+        home.ui.toggle(l, R.drawable.ic_home_line, home.tr("العودة لآخر صفحة", "Keep last page on return"), "rememberPage", false, () -> {});
         home.ui.toggle(l, R.drawable.ic_swap, home.tr("عكس اتجاه الصفحات", "Reverse page direction"), "mirror", false, home::refreshGrid);
         home.ui.section(l, home.tr("السحبة الأفقية تنقلك للصفحة المجاورة أولاً. السحب غير المعيّن لا يفتح شيئاً.", "Horizontal swipes turn pages first. Unassigned swipes do nothing."));
     }

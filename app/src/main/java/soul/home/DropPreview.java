@@ -50,7 +50,7 @@ final class DropPreview {
             view.setAlpha(alpha);
         } else {
             view.animate().translationX(dx).translationY(dy).scaleX(1).scaleY(1).alpha(alpha)
-                    .setDuration(165).setInterpolator(Board.TILE_EASING).start();
+                    .setDuration(home.motion.duration(165)).setInterpolator(Board.TILE_EASING).start();
         }
     }
 
@@ -63,7 +63,7 @@ final class DropPreview {
             if (home.grid.reduceMotion) home.board.resetTile(v);
             else {
                 returning.add(t);
-                v.animate().translationX(0).translationY(0).alpha(1).setDuration(125)
+                v.animate().translationX(0).translationY(0).alpha(1).setDuration(home.motion.duration(125))
                         .setInterpolator(Board.TILE_EASING).start();
             }
         }

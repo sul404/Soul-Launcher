@@ -61,6 +61,36 @@ final class WorkspaceStore {
         }
     }
 
+    void checkpoint() {
+        String saved = WorkspaceCodec.capture(home.items, home.grid.rows);
+        if (saved == null || home.items.isEmpty()) {
+            home.tell(home.tr("انتظر تحميل الشاشة", "Wait for Home to load"));
+            return;
+        }
+        home.prefs.edit().putString("savedLayout", saved).putLong("savedAt", System.currentTimeMillis()).apply();
+        home.settings.saved();
+        home.tell(home.tr("انحفظ الترتيب", "Layout saved"));
+    }
+
+    void restoreCheckpoint() {
+        String previous = WorkspaceCodec.capture(home.items, home.grid.rows);
+        List<Tile> restored = WorkspaceCodec.mergeSaved(home.prefs.getString("savedLayout", null), home.items);
+        if (previous == null || restored == null) {
+            home.tell(home.tr("تعذّر استرجاع الترتيب", "Could not restore layout"));
+            return;
+        }
+        home.ui.close();
+        home.board.cancelDrag();
+        home.board.widgetEditor.dismiss();
+        home.items.clear();
+        home.items.addAll(restored);
+        home.page = 0;
+        edited();
+        home.prefs.edit().putString(UNDO, previous).apply();
+        home.render(false);
+        home.tell(home.tr("رجع الترتيب المحفوظ", "Layout restored"));
+    }
+
     boolean canUndo() {
         return home.prefs.contains(UNDO);
     }

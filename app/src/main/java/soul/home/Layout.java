@@ -13,7 +13,7 @@ import java.util.Map;
 import java.util.Set;
 
 final class Layout {
-    static final int NONE = 0, NEXT = 1, BACK = 2, LEFT = 3, RIGHT = 4, UP = 5, SEARCH = 6, QUICK = 7, ALERTS = 8;
+    static final int NONE = 0, NEXT = 1, BACK = 2, LEFT = 3, RIGHT = 4, UP = 5, SEARCH = 6, QUICK = 7, ALERTS = 8, SETTINGS = 9;
     // Values 1 and 2 are persisted by earlier releases.
     static final int DOWN_SEARCH = 0, SPLIT_QUICK_RIGHT = 1, SPLIT_QUICK_LEFT = 2,
             DOWN_NOTIFICATIONS = 3, DOWN_TOOLS = 4, DOWN_NONE = 5;
@@ -247,6 +247,16 @@ final class Layout {
         if (name.startsWith(query)) return 1;
         if (name.contains(query)) return 2;
         return pkg.contains(query) ? 3 : -1;
+    }
+
+    static int searchBucket(String name, String pkg, String alias, String query, boolean pinned) {
+        int score = relevance(name, pkg, query);
+        if (alias != null && !alias.isEmpty()) {
+            int alternate = relevance(alias, "", query);
+            if (alternate >= 0 && (score < 0 || alternate < score)) score = alternate;
+        }
+        // A pinned substring must never outrank an exact match.
+        return score < 0 ? -1 : score * 2 + (pinned ? 0 : 1);
     }
 
     static int rank(String p, String dial, String camera) {

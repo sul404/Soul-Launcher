@@ -70,7 +70,41 @@ final class AppActions {
                     home.tr("إلغاء التثبيت", "Uninstall"), null, () -> uninstall(app));
             ((android.widget.ImageView) remove.getChildAt(0)).setColorFilter(home.ui.light ? 0xffaf3435 : 0xffff9c94);
         }
+        QuickActions.add(home, body, app);
         home.widgets.appWidgets(body, app);
+        if (android.os.Process.myUserHandle().equals(app.user)) {
+            home.ui.row(body,R.drawable.ic_search,home.tr("تخصيص البحث","Customize search"),
+                    home.prefs.getBoolean("favorite:" + app.id,false) ? home.tr("مثبّت","Pinned") : null,
+                    () -> customize(app));
+        }
+    }
+
+    void customize(AppEntry app) {
+        if (!home.apps.containsKey(app.id) || !Process.myUserHandle().equals(app.user)) return;
+        String key = "alias:" + app.id;
+        LinearLayout body = home.ui.sheet(app.name, .58f, null);
+        home.ui.toggle(body,R.drawable.ic_search,home.tr("تثبيت بأعلى نتائج البحث","Pin in search"),
+                "favorite:" + app.id, false, () -> {});
+        home.ui.section(body,home.tr("اسم إضافي للبحث فقط، اتركه فارغ حتى تلغيه.",
+                "Search alias. Leave it empty to remove the alias."));
+        android.widget.EditText field = new android.widget.EditText(home);
+        field.setSingleLine();
+        field.setHint(home.tr("اسم البحث","Search alias"));
+        field.setHintTextColor(home.ui.muted);
+        field.setTextColor(home.ui.ink);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        field.setText(home.prefs.getString(key, ""));
+        field.selectAll();
+        body.addView(field,-1,home.d(54));
+        Runnable save = () -> {
+            String value = WorkspaceCodec.label(field.getText().toString());
+            if (value.isEmpty() || !home.apps.containsKey(app.id)) home.prefs.edit().remove(key).apply();
+            else home.prefs.edit().putString(key,value).apply();
+            home.ui.close();
+        };
+        field.setOnEditorActionListener((v,id,event) -> { save.run(); return true; });
+        home.ui.space(body,12);
+        body.addView(home.ui.button(home.tr("حفظ الاسم","Save alias"),save,true),-1,home.d(48));
     }
 
     void fromSearch(AppEntry app) {
@@ -93,7 +127,7 @@ final class AppActions {
                     view.animate().cancel();
                     view.setScaleX(.8f);
                     view.setScaleY(.8f);
-                    view.animate().scaleX(1).scaleY(1).setDuration(330)
+                    view.animate().scaleX(1).scaleY(1).setDuration(home.motion.duration(285))
                             .setInterpolator(new android.view.animation.OvershootInterpolator(2f)).start();
                 }
             }

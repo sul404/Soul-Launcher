@@ -41,6 +41,12 @@ final class WidgetController {
     private AppWidgetProviderInfo resizeProvider;
     private int resizingId = -1;
 
+    void suspend() {
+        home.handler.removeCallbacks(retry);
+        for (AppWidgetHostView hostView : hosts.values())
+            if (hostView instanceof WidgetHost.FullView) ((WidgetHost.FullView) hostView).pause();
+    }
+
     void finishResize() {
         resizingId = -1;
         resizeProvider = null;
@@ -111,7 +117,7 @@ final class WidgetController {
         t.w = w;
         t.h = h;
         home.reflow(true, false, t);
-        if (home.board.input.sizing) home.board.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        if (home.board.input.sizing) home.motion.tick(HapticFeedbackConstants.CLOCK_TICK);
         return true;
     }
 
@@ -147,50 +153,66 @@ final class WidgetController {
 
     void appWidgets(LinearLayout body, AppEntry entry) {
         if (home.grid.locked) return;
+        home.panels.load(body, () -> forApp(entry), matches -> {
+            if (matches != null && !matches.isEmpty()) home.ui.row(body, R.drawable.ic_shapes,
+                    home.tr("ودجات التطبيق", "App widgets"), Integer.toString(matches.size()),
+                    () -> widgetGroup(entry.name, matches));
+        });
+    }
+
+    private ArrayList<AppWidgetProviderInfo> forApp(AppEntry entry) {
         ArrayList<AppWidgetProviderInfo> matches = new ArrayList<>();
-        try {
-            List<AppWidgetProviderInfo> providers = Build.VERSION.SDK_INT >= 26
-                    ? wm.getInstalledProvidersForPackage(entry.pkg, entry.user) : wm.getInstalledProviders();
-            for (AppWidgetProviderInfo p : providers) {
-                if ((p.widgetCategory & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) != 0
-                        && entry.pkg.equals(p.provider.getPackageName()) && entry.user.equals(p.getProfile()))
-                    matches.add(p);
+        List<AppWidgetProviderInfo> all = Build.VERSION.SDK_INT >= 26
+                ? wm.getInstalledProvidersForPackage(entry.pkg, entry.user) : wm.getInstalledProviders();
+        for (AppWidgetProviderInfo p : all)
+            if ((p.widgetCategory & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) != 0
+                    && entry.pkg.equals(p.provider.getPackageName()) && entry.user.equals(p.getProfile()))
+                matches.add(p);
+        return matches;
+    }
+
+    private static final class ProviderGroup {
+        final String name;
+        final ArrayList<AppWidgetProviderInfo> entries = new ArrayList<>();
+        Drawable icon;
+        ProviderGroup(String name) { this.name = name; }
+    }
+
+    private ArrayList<ProviderGroup> providers() {
+        TreeMap<String, ProviderGroup> groups = new TreeMap<>(Collator.getInstance());
+        for (AppWidgetProviderInfo p : wm.getInstalledProviders()) {
+            if (Thread.currentThread().isInterrupted()) break;
+            if ((p.widgetCategory & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) == 0) continue;
+            String pkg = p.provider.getPackageName(), name = pkg;
+            try {
+                name = home.pm.getApplicationLabel(home.pm.getApplicationInfo(pkg, 0)).toString();
+            } catch (Exception ignored) {}
+            String key = name + "\n" + pkg + "\n" + p.getProfile();
+            ProviderGroup group = groups.get(key);
+            if (group == null) {
+                group = new ProviderGroup(name);
+                groups.put(key, group);
+                try { group.icon = p.loadIcon(home, 0); } catch (RuntimeException ignored) {}
             }
-        } catch (RuntimeException unavailable) { return; }
-        if (!matches.isEmpty()) home.ui.row(body, R.drawable.ic_shapes, home.tr("ودجات التطبيق", "App widgets"),
-                Integer.toString(matches.size()), () -> widgetGroup(entry.name, matches));
+            group.entries.add(p);
+        }
+        return new ArrayList<>(groups.values());
     }
 
     void widgets() {
         LinearLayout body = home.ui.settingsPage(SettingsUi.Page.WIDGETS, home.tr("الودجات", "Widgets"), home.settings::settings);
-        TreeMap<String, ArrayList<AppWidgetProviderInfo>> groups = new TreeMap<>(Collator.getInstance());
-        List<AppWidgetProviderInfo> providers;
-        try {
-            providers = wm.getInstalledProviders();
-        }
-        catch (RuntimeException ex) {
-            providers = Collections.emptyList();
-        }
-        for (AppWidgetProviderInfo p : providers) {
-            if ((p.widgetCategory & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) == 0) continue;
-            String name = p.provider.getPackageName();
-            try {
-                name = home.pm.getApplicationLabel(home.pm.getApplicationInfo(p.provider.getPackageName(), 0)).toString();
-            } catch (Exception ignored) {}
-            String k = name + "\n" + p.provider.getPackageName();
-            groups.computeIfAbsent(k, a -> new ArrayList<>()).add(p);
-        }
-        if (groups.isEmpty()) home.ui.section(body, home.tr("ماكو ودجات متاحة", "No widgets available"));
-        for (Map.Entry<String, ArrayList<AppWidgetProviderInfo>> item : groups.entrySet()) {
-            String name = item.getKey().split("\n")[0];
-            ArrayList<AppWidgetProviderInfo> group = item.getValue();
-            LinearLayout line = home.ui.row(body, 0, name, String.valueOf(group.size()), () -> widgetGroup(name, group));
-            ImageView mark = new ImageView(home);
-            try {
-                mark.setImageDrawable(group.get(0).loadIcon(home, 0));
-            } catch (RuntimeException ignored) {}
-            line.addView(mark, 0, new LinearLayout.LayoutParams(home.d(38), home.d(38)));
-        }
+        home.ui.section(body, home.tr("جارٍ تحميل الودجات…", "Loading widgets…"));
+        home.panels.load(body, this::providers, groups -> {
+            body.removeAllViews();
+            if (groups == null || groups.isEmpty()) home.ui.section(body, home.tr("ماكو ودجات متاحة", "No widgets available"));
+            for (ProviderGroup group : groups == null ? Collections.<ProviderGroup>emptyList() : groups) {
+                LinearLayout line = home.ui.row(body, 0, group.name, String.valueOf(group.entries.size()),
+                        () -> widgetGroup(group.name, group.entries));
+                ImageView mark = new ImageView(home);
+                mark.setImageDrawable(group.icon);
+                line.addView(mark, 0, new LinearLayout.LayoutParams(home.d(38), home.d(38)));
+            }
+        });
     }
 
     void widgetGroup(String name, ArrayList<AppWidgetProviderInfo> examples) {

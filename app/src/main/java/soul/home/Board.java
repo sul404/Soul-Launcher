@@ -166,7 +166,7 @@ final class Board extends FrameLayout {
             return;
         }
         int rw = Math.min(getWidth() - 2 * home.grid.side, home.grid.dockCell() * MAX_PINS + home.d(8));
-        int rx = (getWidth() - rw) / 2, color = alpha(home.ui.key, 202);
+        int rx = (getWidth() - rw) / 2, color = alpha(home.ui.key, home.prefs.getBoolean("clearDock", false) ? 0 : 202);
         if (rail == null) {
             rail = new View(home);
             railColor = color;
@@ -304,7 +304,7 @@ final class Board extends FrameLayout {
             v.setScaleY(1f);
             v.setTranslationX(slide ? oldX - x : 0);
             v.setTranslationY(slide ? oldY - y : 0);
-            if (slide) v.animate().translationX(0).translationY(0).setDuration(TILE_DURATION)
+            if (slide) v.animate().translationX(0).translationY(0).setDuration(home.motion.duration(TILE_DURATION))
                     .setInterpolator(TILE_EASING).start();
             if (t.widget()) {
                 v.requestLayout();
@@ -392,7 +392,7 @@ final class Board extends FrameLayout {
     void follow(float dx) {
         int next = home.page + (dx < 0 ? direction() : -direction());
         float travel = Math.max(-getWidth(), Math.min(getWidth(), dx));
-        if (next < 0 || next >= home.pages) travel *= .16f;
+        if (next < 0 || next >= home.pages) travel = MotionPolicy.edge(travel, getWidth());
         strip.scrollTo(origin(home.page) - Math.round(travel), 0);
     }
 
@@ -402,7 +402,9 @@ final class Board extends FrameLayout {
         flush();
     }
 
-    void settle(int change) {
+    void settle(int change) { settle(change, 0); }
+
+    void settle(int change, float velocity) {
         if (layers.isEmpty()) return;
         cancelPageAnimation();
         int previous = home.page;
@@ -416,8 +418,10 @@ final class Board extends FrameLayout {
         }
         ValueAnimator motion = ValueAnimator.ofInt(start, end);
         pageAnimator = motion;
-        float distance = Math.min(1f, Math.abs(start - end) / (float) getWidth());
-        motion.setDuration((destination == previous ? 190 : 255) + Math.round(distance * 145));
+        home.motion.interact();
+        float towards = (start - end) * velocity > 0 ? Math.abs(velocity) : 0;
+        motion.setDuration(home.motion.duration(MotionPolicy.travel(Math.abs(start - end),
+                getWidth(), towards, destination == previous)));
         motion.setInterpolator(PAGE_EASING);
         motion.addUpdateListener(a -> {
             if (pageAnimator == a) strip.scrollTo((int) a.getAnimatedValue(), 0);

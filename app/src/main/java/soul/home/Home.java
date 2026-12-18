@@ -56,6 +56,8 @@ public final class Home extends Activity {
     final LinkedHashMap<String, AppEntry> apps = new LinkedHashMap<>();
     final HashMap<Tile, View> views = new HashMap<>();
 
+    final PanelTasks panels = new PanelTasks(this);
+    final Motion motion = new Motion(this);
     final HomeUi ui = new HomeUi(this);
     final SettingsUi settings = new SettingsUi(this);
     final AppPicker picker = new AppPicker(this);
@@ -103,6 +105,7 @@ public final class Home extends Activity {
         density = getResources().getDisplayMetrics().density;
         ar = Locale.getDefault().getLanguage().equals("ar");
         prefs = getSharedPreferences("soul.home.v2", MODE_PRIVATE);
+        motion.read();
         pm = getPackageManager();
         catalog = new AppCatalog(this);
         widgets = new WidgetController(this);
@@ -170,6 +173,7 @@ public final class Home extends Activity {
         else registerReceiver(unlockReceiver, unlocked);
         unlockRegistered = true;
         board.setOnLongClickListener(v -> {
+            if (board.input.busy()) return false;
             settings.settings();
             return true;
         });
@@ -254,6 +258,8 @@ public final class Home extends Activity {
     @Override protected void onStart() {
         super.onStart();
         active = true;
+        artwork.resume();
+        motion.read();
         try {
             widgets.host.startListening();
         } catch (RuntimeException ignored) {}
@@ -284,10 +290,13 @@ public final class Home extends Activity {
 
     @Override protected void onStop() {
         active = false;
+        motion.stop();
         returningFromBackground = true;
         board.cancelDrag();
         board.widgetEditor.dismiss();
         catalog.suspend();
+        artwork.suspend();
+        widgets.suspend();
         // Transient panels must not leave the desktop obscured after returning.
         if (!ui.settingsScreen) ui.close();
         try {
@@ -300,6 +309,7 @@ public final class Home extends Activity {
         catalog.epoch++;
         ui.close();
         board.cancelPageAnimation();
+        panels.close();
         artwork.close();
         catalog.worker.shutdownNow();
         handler.removeCallbacksAndMessages(null);
@@ -338,7 +348,7 @@ public final class Home extends Activity {
         board.cancelDrag();
         board.widgetEditor.dismiss();
         if (actions.selecting) actions.endSelection();
-        if (page != 0) board.jumpTo(0);
+        if (page != 0 && !prefs.getBoolean("rememberPage", false)) board.jumpTo(0);
     }
 
     static boolean wantsSettings(Intent intent) {
@@ -426,25 +436,33 @@ public final class Home extends Activity {
         board.populate(animate, refreshContent);
     }
 
-    int lastDotMark = -1, lastDotPages = -1, lastDotColor;
+    int lastIndicator = -1, lastDotMark = -1, lastDotPages = -1, lastDotColor;
     boolean lastDotPhoto;
 
     void updateDots() {
         int mark = prefs.getBoolean("mirror", false) ? pages - 1 - page : page;
         boolean photo = prefs.getBoolean("wallpaper", true);
         int color = photo ? Color.WHITE : ui.ink;
-        if (lastDotMark == mark && lastDotPages == pages && lastDotColor == color && lastDotPhoto == photo) return;
+        int indicator = prefs.getInt("indicator", 0);
+        if (lastIndicator == indicator && lastDotMark == mark && lastDotPages == pages && lastDotColor == color && lastDotPhoto == photo) return;
+        lastIndicator = indicator;
         lastDotMark = mark;
         lastDotPages = pages;
         lastDotColor = color;
         lastDotPhoto = photo;
         dots.removeAllViews();
         dots.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        if (pages > 1) {
+        dots.setVisibility(pages > 1 && indicator != 2 ? View.VISIBLE : View.GONE);
+        if (pages > 1 && indicator != 2) {
             LinearLayout pill = ui.line(false);
             pill.setPadding(d(6), 0, d(6), 0);
             if (photo) pill.setBackground(ui.box(0x55000000, 10));
-            for (int n = 0; n < pages; n++) {
+            if (indicator == 1) {
+                TextView fraction = ui.label((page + 1) + " / " + pages, 11, color);
+                fraction.setGravity(Gravity.CENTER);
+                fraction.setTextDirection(View.TEXT_DIRECTION_LTR);
+                pill.addView(fraction, -2, -1);
+            } else for (int n = 0; n < pages; n++) {
                 if (pages > 11 && Math.abs(n - mark) > 3 && n != 0 && n != pages - 1) continue;
                 View dot = new View(this);
                 dot.setBackground(ui.box(photo ? Color.WHITE : ui.ink, 4));
@@ -459,15 +477,24 @@ public final class Home extends Activity {
     }
 
     void performSwipe(float dx, float dy, float x) {
+        performSwipe(dx, dy, x, 0);
+    }
+
+    void performSwipe(float dx, float dy, float x, float velocity) {
         int action = swipe(dx < 0, Math.abs(dx)>Math.abs(dy), dy < 0, prefs.getBoolean("mirror", false),
                 page, pages, x > board.getWidth() / 2f, prefs.getInt("down", 0), ui.sheet != null);
         if (action == NEXT || action == BACK) {
-            board.settle(action == NEXT ? 1 : -1);
+            board.settle(action == NEXT ? 1 : -1, velocity);
             return;
         }
         board.settle(0);
-        if (actions.selecting) return;
+        performAction(action);
+    }
+
+    void performAction(int action) {
+        if (actions.selecting || ui.sheet != null) return;
         switch (action) {
+            case Layout.SETTINGS: settings.settings(); break;
             case UP: case LEFT: case RIGHT:
             String target = prefs.getString("direction" + action, "");
             AppEntry assigned = apps.get(target);
@@ -487,6 +514,7 @@ public final class Home extends Activity {
     void refreshGrid() {
         grid.dimensions();
         render(false);
+        if (settings.updateSample != null) settings.updateSample.run();
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {

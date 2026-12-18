@@ -18,12 +18,13 @@ import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 
 import static soul.home.Layout.SEARCH;
 import static soul.home.Layout.normalize;
-import static soul.home.Layout.relevance;
+import static soul.home.Layout.searchBucket;
 
 /** Search and assignment share an adapter, but only explicit search can open a browser. */
 final class AppPicker {
@@ -43,6 +44,16 @@ final class AppPicker {
 
     void appList(int action) {
         boolean search = action == SEARCH;
+        boolean allowWeb = search && home.prefs.getBoolean("webSearch",true);
+        boolean keyboard = !search || home.prefs.getBoolean("autoKeyboard", true);
+        HashMap<String,String> aliases = new HashMap<>();
+        HashSet<String> pinned = new HashSet<>();
+        if (search) for (java.util.Map.Entry<String,?> pref : home.prefs.getAll().entrySet()) {
+            String key = pref.getKey();
+            if (key.startsWith("favorite:") && Boolean.TRUE.equals(pref.getValue())) pinned.add(key.substring(9));
+            if (key.startsWith("alias:") && pref.getValue() instanceof String)
+                aliases.put(key.substring(6), normalize((String)pref.getValue()));
+        }
         LinearLayout body = search ? home.ui.sheet(home.tr("بحث", "Search"), .76f, null) : home.ui.settingsPage(SettingsUi.Page.GESTURES, home.settings.direction(action), home.settings::gestures);
         ScrollView scroll = (ScrollView) body.getParent();
         LinearLayout pane = (LinearLayout) scroll.getParent();
@@ -51,7 +62,7 @@ final class AppPicker {
         field.setSingleLine();
         field.setTextColor(home.ui.ink);
         field.setHintTextColor(home.ui.muted);
-        field.setHint(search ? home.tr("ابحث عن تطبيق أو في الويب", "App or web search") : home.tr("اسم التطبيق", "App name"));
+        field.setHint(allowWeb ? home.tr("ابحث عن تطبيق أو في الويب", "App or web search") : home.tr("اسم التطبيق", "App name"));
         field.setBackground(home.ui.box(home.ui.key, 18));
         field.setPadding(home.d(16), 0, home.d(16), 0);
         field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -65,6 +76,10 @@ final class AppPicker {
         list.setDivider(null);
         list.setVerticalScrollBarEnabled(false);
         pane.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView empty = home.ui.label(home.tr("ماكو تطبيق مطابق", "No matching apps"), 15, home.ui.muted);
+        empty.setGravity(android.view.Gravity.CENTER);
+        pane.addView(empty, -1, home.d(72));
+        list.setEmptyView(empty);
         ArrayList<AppEntry> matches = new ArrayList<>();
         BaseAdapter adapter = new BaseAdapter() {
             public int getCount() {
@@ -93,29 +108,40 @@ final class AppPicker {
                 if (e != null) {
                     home.artwork.load(im, e);
                     name.setText(e.name);
+                    name.setTypeface(android.graphics.Typeface.DEFAULT, pinned.contains(e.id) ?
+                            android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+                    name.setCompoundDrawablesRelativeWithIntrinsicBounds(null,null,null,null);
+                    if (pinned.contains(e.id)) {
+                        android.graphics.drawable.Drawable pin = home.getDrawable(R.drawable.ic_check).mutate();
+                        pin.setTint(home.ui.selected);
+                        name.setCompoundDrawablesRelativeWithIntrinsicBounds(null,null,pin,null);
+                    }
                 }
                 else {
                     im.setTag(null);
                     im.setImageResource(R.drawable.ic_search);
                     im.setColorFilter(home.ui.ink);
+                    name.setTypeface(android.graphics.Typeface.DEFAULT);
+                    name.setCompoundDrawablesRelativeWithIntrinsicBounds(null,null,null,null);
                     name.setText(home.tr("البحث في الويب", "Search the web"));
                 }
                 return r;
             }
         };
         list.setAdapter(adapter);
-        List<ArrayList<AppEntry>> groups = Arrays.asList(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        List<ArrayList<AppEntry>> groups = new ArrayList<>();
+        for (int i=0; i<8; i++) groups.add(new ArrayList<>());
         Runnable update = () -> {
             String q = normalize(field.getText().toString());
             matches.clear();
             for (ArrayList<AppEntry> bucket : groups) bucket.clear();
             for (AppEntry e : home.apps.values()) {
                 if (!search && e.pkg.equals(home.getPackageName())) continue;
-                int score = relevance(e.search, e.packageSearch, q);
+                int score = searchBucket(e.search, e.packageSearch, aliases.get(e.id), q, pinned.contains(e.id));
                 if (score >= 0) groups.get(score).add(e);
             }
             for (ArrayList<AppEntry> bucket : groups) matches.addAll(bucket);
-            if (search && matches.isEmpty() && !q.isEmpty()) matches.add(null);
+            if (allowWeb && matches.isEmpty() && !q.isEmpty()) matches.add(null);
             adapter.notifyDataSetChanged();
             list.setSelection(0);
         };
@@ -150,6 +176,13 @@ final class AppPicker {
         });
         home.ui.refreshResults = update;
         update.run();
+        if (!keyboard) {
+            list.setFocusableInTouchMode(true);
+            list.requestFocus();
+            home.ui.sheet.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    |WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+            return;
+        }
         field.requestFocus();
         home.ui.sheet.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         field.post(() -> {
@@ -159,8 +192,11 @@ final class AppPicker {
     }
 
     void web(String text) {
-        if (text.trim().isEmpty()) return;
-        Uri url = new Uri.Builder().scheme("https").authority("www.google.com").path("/search").appendQueryParameter("q", text.trim()).build();
+        if (text.trim().isEmpty() || !home.prefs.getBoolean("webSearch", true)) return;
+        int engine = home.prefs.getInt("engine",0);
+        String host = engine == 1 ? "duckduckgo.com" : engine == 2 ? "www.bing.com" : "www.google.com";
+        Uri url = new Uri.Builder().scheme("https").authority(host).path(engine == 1 ? "/" : "/search")
+                .appendQueryParameter("q", text.trim()).build();
         try {
             home.startActivity(new Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE));
             home.ui.close();

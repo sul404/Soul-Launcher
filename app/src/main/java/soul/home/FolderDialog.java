@@ -84,7 +84,9 @@ final class FolderDialog extends Dialog {
 
     @Override protected void onStart() {
         super.onStart();
-        if (Build.VERSION.SDK_INT >= 31 && !home.grid.reduceMotion && home.desk.isHardwareAccelerated()) {
+        home.motion.interact();
+        if (Build.VERSION.SDK_INT >= 31 && !home.grid.reduceMotion && home.desk.isHardwareAccelerated()
+                && home.prefs.getBoolean("folderBlur", true)) {
             float radius = home.d(8);
             home.desk.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP));
             blurred = true;
@@ -118,7 +120,7 @@ final class FolderDialog extends Dialog {
         }
         ValueAnimator motion = ValueAnimator.ofFloat(progress, target);
         animation = motion;
-        motion.setDuration(Math.max(65, Math.round((open ? 235 : 175) * Math.abs(target - progress))));
+        motion.setDuration(home.motion.duration(Math.max(65, Math.round((open ? 235 : 175) * Math.abs(target - progress)))));
         motion.setInterpolator(open ? new PathInterpolator(.17f, .75f, .22f, 1f)
                 : new PathInterpolator(.37f, 0, .48f, 1f));
         motion.addUpdateListener(a -> apply((float) a.getAnimatedValue()));

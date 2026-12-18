@@ -41,11 +41,18 @@ final class WidgetHost extends AppWidgetHost {
                 } catch (RuntimeException ignored) {}
             }
         };
+        private float radius;
+
+        void corners(int option) {
+            radius = (option == 0 ? 10 : option == 2 ? 34 : 23) * getResources().getDisplayMetrics().density;
+            invalidateOutline();
+        }
         FullView(Context context) {
             super(context);
+            corners(context.getSharedPreferences("soul.home.v2", Context.MODE_PRIVATE).getInt("radius", 1));
             setOutlineProvider(new ViewOutlineProvider() {
                 @Override public void getOutline(View view, Outline outline) {
-                    float r = Math.min(23 * getResources().getDisplayMetrics().density,
+                    float r = Math.min(radius,
                             Math.min(view.getWidth(), view.getHeight())*.25f);
                     outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), r);
                     outline.setAlpha(1);
@@ -78,10 +85,13 @@ final class WidgetHost extends AppWidgetHost {
             scheduleSize();
             recoverContent();
         }
-        @Override protected void onDetachedFromWindow() {
+        void pause() {
             removeCallbacks(publishSize);
             sizeQueued = false;
             removeCallbacks(restoreContent);
+        }
+        @Override protected void onDetachedFromWindow() {
+            pause();
             super.onDetachedFromWindow();
         }
         void recoverContent() {

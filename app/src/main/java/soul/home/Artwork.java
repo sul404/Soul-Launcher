@@ -55,6 +55,7 @@ final class Artwork {
     void invalidate(String id) {
         Request request = waiting.remove(id);
         if (request != null) request.cancelled = true;
+        deferred.remove(id);
         verified.remove(id);
         changed.add(id);
     }
@@ -64,7 +65,33 @@ final class Artwork {
         store.remove(id);
     }
 
+    // Stop pending decodes without dropping the images already in use. Rebind
+    // only attached, unfinished targets when the host becomes visible again.
+    private final Map<String, Request> deferred = new HashMap<>();
+    private boolean paused;
+
+    void suspend() {
+        paused = true;
+        for (Request r : waiting.values()) r.cancelled = true;
+        deferred.putAll(waiting);
+        waiting.clear();
+    }
+
+    void resume() {
+        if (!paused) return;
+        paused = false;
+        for (Request request : deferred.values()) {
+            for (WeakReference<ImageView> ref : request.targets) {
+                ImageView view = ref.get();
+                if (view != null && view.isAttachedToWindow() && targets(view, request.entry.id))
+                    load(view, request.entry);
+            }
+        }
+        deferred.clear();
+    }
+
     void close() {
+        deferred.clear();
         for (Request request : waiting.values()) request.cancelled = true;
         waiting.clear();
         worker.shutdownNow();
@@ -105,7 +132,7 @@ final class Artwork {
             view.setImageDrawable(pm.getDefaultActivityIcon());
         }
 
-        Request request = waiting.get(id);
+        Request request = paused ? deferred.get(id) : waiting.get(id);
         if (request != null) {
             // The package scan can finish while the first disk read is still running.
             // Upgrade that request in place instead of cancelling the visible page.
@@ -115,6 +142,10 @@ final class Artwork {
         }
         Request next = new Request(entry, personal);
         next.targets.add(new WeakReference<>(view));
+        if (paused) {
+            deferred.put(id, next);
+            return;
+        }
         waiting.put(id, next);
         if (personal && known == null && !changed.contains(id)) {
             IconStore.io.execute(() -> {
@@ -173,14 +204,16 @@ final class Artwork {
         view.setTag(icon);
     }
 
+    private static boolean targets(ImageView view, String id) {
+        Object tag = view.getTag();
+        return id.equals(tag) || (tag instanceof Icon && id.equals(((Icon) tag).id));
+    }
+
     private void show(Request request, Icon icon) {
         if (request.personal) IconStore.memory.put(icon.id, icon);
         for (WeakReference<ImageView> ref : request.targets) {
             ImageView view = ref.get();
-            if (view == null) continue;
-            Object tag = view.getTag();
-            if (icon.id.equals(tag) || (tag instanceof Icon && icon.id.equals(((Icon)tag).id)))
-                bind(view, icon);
+            if (view != null && targets(view, icon.id)) bind(view, icon);
         }
     }
 

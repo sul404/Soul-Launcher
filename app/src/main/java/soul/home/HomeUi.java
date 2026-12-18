@@ -76,7 +76,8 @@ final class HomeUi {
             if (Build.VERSION.SDK_INT >= 26) flags|=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         }
         window.getDecorView().setSystemUiVisibility(flags);
-        if (home.root != null) home.root.setBackgroundColor(wallpaper ? 0x29000000 : bg);
+        int dim = home.prefs.getInt("dim", 1);
+        if (home.root != null) home.root.setBackgroundColor(wallpaper ? alpha(Color.BLACK, dim == 0 ? 0 : dim == 2 ? 97 : 41) : bg);
     }
 
     GradientDrawable box(int color, int radius) {
@@ -110,11 +111,18 @@ final class HomeUi {
         return i;
     }
 
+    void feedback(View v, int radius, int tint) {
+        v.setForeground(new RippleDrawable(android.content.res.ColorStateList.valueOf(alpha(tint, 45)),
+                null,box(Color.WHITE,radius)));
+    }
+
     void space(LinearLayout col, int size) {
         col.addView(new Space(home), 1, home.d(size));
     }
 
     void close() {
+        home.panels.cancel();
+        home.settings.updateSample = null;
         if (sheet != null) {
             Dialog old = sheet;
             sheet = null;
@@ -142,6 +150,8 @@ final class HomeUi {
     }
 
     LinearLayout openPanel(String title, float fraction, Runnable back, boolean fullScreen) {
+        home.panels.cancel();
+        home.settings.updateSample = null;
         boolean reuse = fullScreen && settingsScreen && sheet != null && sheet.isShowing();
         if (!reuse) close();
         else if (sheet.getCurrentFocus() instanceof EditText) {
@@ -194,9 +204,8 @@ final class HomeUi {
         win.setBackgroundDrawable(new ColorDrawable(fullScreen ? bg : Color.TRANSPARENT));
         win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         win.setDimAmount(fullScreen ? 0f : .28f);
-        if (home.grid.reduceMotion) win.setWindowAnimations(0);
+        win.setWindowAnimations(0);
         if (fullScreen) {
-            win.setWindowAnimations(0);
             win.setStatusBarColor(bg);
             win.setNavigationBarColor(bg);
             win.getDecorView().setSystemUiVisibility(light ?
@@ -223,6 +232,8 @@ final class HomeUi {
         });
         dlg.setOnDismissListener(d -> {
             if (sheet == dlg) {
+                home.panels.cancel();
+                home.settings.updateSample = null;
                 sheet = null;
                 settingsScreen = false;
                 refreshResults = null;
@@ -240,6 +251,8 @@ final class HomeUi {
             float used = Math.min(.88f, Math.max(fraction, Math.min(1f, (float) home.d(300) / height)));
             win.setLayout(Math.min(home.d(520), width), Math.round(height * used) + nav);
         }
+        if (!holding && (!reuse || back != null || home.settings.current == SettingsUi.Page.MAIN))
+            home.motion.enter(reuse ? scroll : pane, !fullScreen, reuse && back == null);
         pane.requestApplyInsets();
         return body;
     }
@@ -251,6 +264,7 @@ final class HomeUi {
         t.setSingleLine();
         t.setEllipsize(TextUtils.TruncateAt.END);
         t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        feedback(t, 16, primary ? onSelected : ink);
         t.setOnClickListener(v -> action.run());
         return t;
     }
@@ -278,7 +292,13 @@ final class HomeUi {
         r.setPadding(home.d(14), home.d(10), home.d(14), home.d(10));
         r.setMinimumHeight(home.d(58));
         r.setBackground(box(key, 18));
-        if (res != 0) r.addView(icon(res, ink), home.d(22), home.d(22));
+        if (res != 0) {
+            ImageView symbol = icon(res,selected);
+            symbol.setBackground(box(alpha(selected,24),12));
+            int pad = home.d(8);
+            symbol.setPadding(pad,pad,pad,pad);
+            r.addView(symbol,home.d(36),home.d(36));
+        }
         LinearLayout texts = line(true);
         texts.setPadding(home.d(12), 0, home.d(10), 0);
         texts.addView(label(title, 16, ink), -1, -2);
@@ -315,6 +335,7 @@ final class HomeUi {
             home.prefs.edit().putBoolean(id, value).apply();
             onChange.run();
         });
+        feedback(r,18,selected);
         r.setOnClickListener(v -> tick.toggle());
         r.addView(tick, -2, home.d(40));
     }
