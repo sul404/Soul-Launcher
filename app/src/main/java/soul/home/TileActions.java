@@ -23,12 +23,14 @@ import static soul.home.Layout.split;
 /** Folders, multi-selection and contextual actions. Selection is transient. */
 final class TileActions {
     private final Home home;
+    final AppActions apps;
     final LinkedHashSet<Tile> chosen = new LinkedHashSet<>();
     boolean selecting;
     int placing;
 
     TileActions(Home home) {
         this.home = home;
+        apps = new AppActions(home);
     }
 
     void lockNotice() {
@@ -76,23 +78,35 @@ final class TileActions {
         int h = Math.min(home.d(98), w);
         for (String id : new ArrayList<>(group.apps)) {
             View v = home.tiles.appView(new Tile(id), w, h);
-            v.setOnLongClickListener(a -> {
-                if (home.grid.locked) {
-                    lockNotice();
-                    return true;
-                }
-                if (!home.items.contains(group) || !group.apps.remove(id)) return true;
-                if (!group.group()) group.name = "";
-                home.items.add(home.items.indexOf(group) + 1, new Tile(id));
-                home.ui.close();
-                home.store.edited();
-                home.render(true);
+            v.setOnLongClickListener(view -> {
+                memberOptions(group, id);
                 return true;
             });
             grid.addView(v, w, h);
         }
         int rows = (group.apps.size() + columns - 1) / columns;
         home.ui.folder(title(group), grid, w * columns, h * rows);
+    }
+
+    private void memberOptions(Tile group, String id) {
+        AppEntry entry = home.apps.get(id);
+        if (entry == null || !group.apps.contains(id)) return;
+        LinearLayout body = home.ui.sheet(entry.name, .48f, () -> folder(group));
+        apps.rows(body, entry);
+        if (!home.grid.locked) home.ui.row(body, R.drawable.ic_home_line,
+                home.tr("إخراج من المجلد", "Move out of folder"), null, () -> {
+            if (!home.items.contains(group) || !group.apps.remove(id)) return;
+            if (!group.group()) group.name = "";
+            Tile extracted = new Tile(id);
+            int slot = GridPlacement.firstVacancy(home.items, extracted, home.page, home.grid.cols, home.grid.rows);
+            if (slot >= 0) {
+                GridPlacement.remember(home.items, home.grid.rows);
+                GridPlacement.insert(home.items, extracted, home.page, home.grid.cols, slot);
+            } else home.items.add(home.items.indexOf(group) + 1, extracted);
+            home.ui.close();
+            home.store.edited();
+            home.reflow(true, true, extracted);
+        });
     }
 
     void startSelection(Tile t) {
@@ -199,7 +213,7 @@ final class TileActions {
                 t.pinned = false;
                 group.add(t);
             }
-            Layout.reorder(home.items, () -> {
+            Layout.reorder(home.items, group, () -> {
                 home.items.removeAll(group);
                 home.items.addAll(i == 0 ? 0 : home.items.size(), group);
             });
@@ -215,7 +229,13 @@ final class TileActions {
         }
         AppEntry e = home.apps.get(a.apps.get(0));
         LinearLayout l = home.ui.sheet(a.group() ? home.tr("تعديل المجموعة", "Edit folder")
-                : e == null ? home.tr("تعديل", "Edit") : e.name, .56f, null);
+                : e == null ? home.tr("تعديل", "Edit") : e.name, a.group() ? .54f : .63f, null);
+        if (!a.group()) apps.rows(l, e);
+        if (home.grid.locked) {
+            home.ui.section(l, home.tr("ترتيب الشاشة مقفول", "Home layout locked"));
+            home.ui.row(l, R.drawable.ic_settings, home.tr("إعدادات سول", "Soul settings"), null, home.settings::settings);
+            return;
+        }
         if (a.group()) home.ui.row(l, R.drawable.ic_menu, home.tr("تسمية المجلد", "Rename folder"), title(a), () -> rename(a));
         if (a.group()) home.ui.row(l, R.drawable.ic_shapes, home.tr("فك المجموعة", "Ungroup"), null, () -> {
             split(home.items, a);
@@ -239,7 +259,7 @@ final class TileActions {
         });
         home.ui.row(l, R.drawable.ic_check, home.tr("تحديد عدة عناصر", "Select multiple"), null, () -> startSelection(a));
         home.ui.row(l, R.drawable.ic_settings, home.tr("إعدادات سول", "Soul settings"), null, home.settings::settings);
-        if (a.widget()) home.ui.section(l, home.tr("اضغط مطوّلاً واسحب الزاوية العلوية لتغيير حجم الودجت.", "Hold and drag the upper end corner to resize the widget."));
-        else home.ui.section(l, home.tr("اضغط مطوّلاً للنقل. توقّف في الوسط للتجميع أو عند الطرف لإفساح مكان.", "Hold to move. Hover at the center to group or the edge to insert."));
+        home.ui.section(l, home.tr("اسحب إلى فراغ للنقل، أو إلى طرف أيقونة للإدراج. توقّف في وسطها للتجميع.",
+                "Drop in a gap to move, at an edge to insert, or pause in the center to group."));
     }
 }

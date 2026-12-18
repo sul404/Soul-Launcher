@@ -130,6 +130,13 @@ final class AppPicker {
             }
         };
         list.setOnItemClickListener((p, v, i, id) -> choose.accept(i));
+        if (search) list.setOnItemLongClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= matches.size()) return false;
+            AppEntry entry = matches.get(position);
+            if (entry == null) return false;
+            home.actions.apps.fromSearch(entry);
+            return true;
+        });
         field.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             public void onTextChanged(CharSequence s, int start, int before, int count) {}

@@ -58,23 +58,37 @@ final class Board extends FrameLayout {
         setMotionEventSplittingEnabled(false);
     }
 
-    @Override protected void onDraw(Canvas canvas) {
-        super.onDraw(canvas);
-        int slot = input.vacant;
+    @Override protected void dispatchDraw(Canvas canvas) {
+        super.dispatchDraw(canvas);
         Tile held = input.held;
-        if (slot < 0 || held == null || settling()) return;
+        if (held == null || settling()) return;
         GridMetrics g = home.grid;
-        int w = Math.min(g.cols, held.w) * g.cw, h = Math.min(g.rows, held.h) * g.ch;
-        int left = g.gridLeft + slot % g.cols * g.cw;
-        if (home.rtl()) left = getWidth() - left - w;
-        int top = g.startTop + (g.rows - slot / g.cols) * g.ch - h;
-        float pad = home.d(3), radius = home.d(16);
+        Tile folder = input.combine;
+        int w, h, left, top;
+        if (folder != null) {
+            w = g.width(folder); h = g.height(folder);
+            left = g.left(folder); top = g.top(folder);
+        } else if (input.dockSlot >= 0) {
+            w = g.dockCell(); h = g.dockHeight;
+            left = (getWidth() - input.dockSize * w) / 2 + input.dockSlot * w;
+            if (home.rtl()) left = getWidth() - left - w;
+            top = g.dockTop;
+        } else {
+            int slot = input.vacant;
+            if (slot < 0) return;
+            w = Math.min(g.cols, held.w) * g.cw;
+            h = Math.min(g.rows, held.h) * g.ch;
+            left = g.gridLeft + slot % g.cols * g.cw;
+            if (home.rtl()) left = getWidth() - left - w;
+            top = g.startTop + (g.rows - slot / g.cols) * g.ch - h;
+        }
+        float pad = home.d(3), radius = folder == null ? home.d(16) : Math.min(w, h) * .38f;
         dropHint.setStyle(Paint.Style.FILL);
-        dropHint.setColor(alpha(home.ui.selected, 70));
+        dropHint.setColor(alpha(home.ui.selected, folder == null ? 65 : 105));
         canvas.drawRoundRect(left + pad, top + pad, left + w - pad, top + h - pad, radius, radius, dropHint);
         dropHint.setStyle(Paint.Style.STROKE);
         dropHint.setStrokeWidth(home.d(2));
-        dropHint.setColor(alpha(Color.WHITE, 205));
+        dropHint.setColor(alpha(home.ui.light && !home.prefs.getBoolean("wallpaper", true) ? Color.BLACK : Color.WHITE, 215));
         canvas.drawRoundRect(left + pad, top + pad, left + w - pad, top + h - pad, radius, radius, dropHint);
     }
 

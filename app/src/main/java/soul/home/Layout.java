@@ -121,11 +121,15 @@ final class Layout {
 
     // Order-based actions move the contents of slots, including sparse layouts.
     static void reorder(List<Tile> items, Runnable change) {
+        reorder(items, java.util.Collections.emptySet(), change);
+    }
+
+    static void reorder(List<Tile> items, Collection<Tile> movable, Runnable change) {
         ArrayList<GridPlacement.Cell> slots = new ArrayList<>(items.size());
-        for (Tile tile : items) if (tile.page != DOCK) slots.add(tile.cell);
+        for (Tile tile : items) if (tile.page != DOCK && (!tile.widget() || movable.contains(tile))) slots.add(tile.cell);
         change.run();
         int index = 0;
-        for (Tile tile : items) if (tile.page != DOCK) tile.cell = slots.get(index++);
+        for (Tile tile : items) if (tile.page != DOCK && (!tile.widget() || movable.contains(tile))) tile.cell = slots.get(index++);
     }
 
     static boolean move(List<Tile> items, Tile a, Tile b, boolean after, boolean merge) {
@@ -141,7 +145,7 @@ final class Layout {
                 items.add(items.indexOf(b) + (after ? 1 : 0), a);
             };
             if (a.page == DOCK || b.page == DOCK) insert.run();
-            else reorder(items, insert);
+            else reorder(items, java.util.Collections.singleton(a), insert);
         }
         return true;
     }
@@ -178,7 +182,7 @@ final class Layout {
         if (chosen.isEmpty() || chosen.contains(target) || !all.contains(target) || !all.containsAll(chosen)) return false;
         List<Tile> block = new ArrayList<>();
         for (Tile t : all) if (chosen.contains(t)) block.add(t);
-        reorder(all, () -> {
+        reorder(all, chosen, () -> {
             all.removeAll(block);
             all.addAll(all.indexOf(target) + (after ? 1 : 0), block);
         });

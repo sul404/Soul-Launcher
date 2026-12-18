@@ -11,7 +11,6 @@ import android.widget.ImageView;
 import soul.home.Layout.Tile;
 
 import static soul.home.Layout.DOCK;
-import static soul.home.Layout.MAX_PINS;
 import static soul.home.Layout.move;
 
 /** Owns one pointer sequence at a time. A cancelled edit never changes the stored order. */
@@ -19,17 +18,23 @@ final class BoardInput {
     private final Board board;
     private final Home home;
     private DragEdit edit;
+    private final DropPreview preview;
+    private DropPlan proposal;
+    private int pendingSlot = -2, pendingPage = -2;
+    private boolean menuOnly;
+    private static final int INSERT_DELAY = 145, FOLDER_DELAY = 380;
     float x0, y0, grabX, grabY, pageStart, lastX, lastY;
     boolean stopped = true, dragging, sizing, swiping, moved, longHeld, scrollWidget, horizontal;
     boolean continuingPage, removing, removeArmed;
     Tile held, hover, combine;
-    int edge, vacant = -1;
+    int edge, vacant = -1, dockSlot = -1, dockSize;
     private int grabColumn, grabBottom;
     boolean after, center, previewed;
     final int slop;
     BoardInput(Board board, Home home) {
         this.board = board;
         this.home = home;
+        preview = new DropPreview(home);
         slop = ViewConfiguration.get(home).getScaledTouchSlop();
     }
 
@@ -69,7 +74,8 @@ final class BoardInput {
             return;
         }
         if (home.grid.locked) {
-            home.actions.lockNotice();
+            if (!held.group() && !held.widget()) menuOnly = true;
+            else home.actions.lockNotice();
             return;
         }
         View child = home.views.get(held);
@@ -79,12 +85,12 @@ final class BoardInput {
     }
 
     // Capture a bounded ghost only after a move has crossed the touch slop.
-    private void startMove() {
+    private boolean startMove() {
         edit = new DragEdit(home.items, held, home.page);
         if (!sizing) {
             board.widgetEditor.dismiss();
             View child = home.views.get(held);
-            if (child == null || child.getWidth() == 0 || child.getHeight() == 0) return;
+            if (child == null || child.getWidth() == 0 || child.getHeight() == 0) return false;
             int w = child.getWidth(), h = child.getHeight();
             // A drag snapshot has a bounded pixel count even for full-screen widgets.
             float scale = Math.min(1f, 900f / Math.max(w, h));
@@ -109,6 +115,7 @@ final class BoardInput {
             position(x0, y0);
             child.setVisibility(View.INVISIBLE);
         }
+        return true;
     }
 
     void position(float x, float y) {
@@ -119,20 +126,24 @@ final class BoardInput {
     final Runnable over = this::preview;
 
     private void preview() {
-        if (edit == null || !dragging || sizing || hover == null || hover == held) return;
-        if (previewed) return;
+        if (edit == null || !dragging || sizing || previewed || home.page != pendingPage) return;
         previewed = true;
-        if (center && !held.widget() && !held.group() && !hover.widget()) {
+        if (center && hover != null) {
             combine = hover;
             View v = home.views.get(hover);
-            if (v != null) {
-                if (!home.grid.reduceMotion) v.animate().scaleX(.88f).scaleY(.88f)
-                        .setDuration(Board.TILE_DURATION).setInterpolator(Board.TILE_EASING).start();
-                home.board.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            if (v != null && !home.grid.reduceMotion) v.animate().scaleX(.86f).scaleY(.86f)
+                    .setDuration(140).setInterpolator(Board.TILE_EASING).start();
+            board.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            board.invalidate();
+        } else if (proposal != null) {
+            preview.show(proposal);
+            showVacancy(proposal.slot);
+            if (proposal.page == DOCK) {
+                dockSlot = proposal.pins.indexOf(held);
+                dockSize = proposal.pins.size();
+                board.invalidate();
             }
-            return;
         }
-        if (edit.place(hover, after, home.grid.dockEnabled, home.dockItems.size())) home.reflow(true, false);
     }
 
     final Runnable flip = new Runnable() {
@@ -149,12 +160,23 @@ final class BoardInput {
     };
 
     void clearHover() {
+        resetHover(false);
+    }
+
+    private void resetHover(boolean moving) {
         home.handler.removeCallbacks(over);
         View v = home.views.get(combine);
         if (v != null && !home.grid.reduceMotion) v.animate().scaleX(1).scaleY(1)
                 .setDuration(Board.TILE_DURATION).setInterpolator(Board.TILE_EASING).start();
         hover = combine = null;
-        previewed = false;
+        proposal = null;
+        pendingSlot = pendingPage = -2;
+        center = previewed = false;
+        dockSlot = -1;
+        if (moving) preview.withdraw();
+        else preview.clear();
+        showVacancy(-1);
+        board.invalidate();
     }
 
     private void showVacancy(int slot) {
@@ -165,7 +187,7 @@ final class BoardInput {
 
     void drag(float x, float y) {
         if (!moved && Math.hypot(x - x0, y - y0) < (sizing ? Math.max(1, slop / 2) : slop)) return;
-        if (!moved) startMove();
+        if (!moved && !startMove()) return;
         moved = true;
         if (sizing) {
             int w = Math.min(edit.width, home.grid.cols)
@@ -186,28 +208,42 @@ final class BoardInput {
             showVacancy(-1);
             return;
         }
+        GridMetrics g = home.grid;
+        boolean onDock = g.dockEnabled && y >= g.dockTop && y < g.dockTop + g.dockHeight;
+        int slot = onDock ? DOCK : g.slotAt(x, y);
         Tile t = hit(x, y);
-        if (t == null || t == held) {
-            clearHover();
-            GridMetrics g = home.grid;
-            showVacancy(GridPlacement.dropSlot(home.items, held, home.page, g.cols, g.rows,
-                    g.slotAt(x, y), grabColumn, grabBottom));
-            return;
-        }
-        showVacancy(-1);
-        if (edge != 0) {
+        if (!onDock && slot < 0) {
             clearHover();
             return;
         }
-        float rx = (x - home.grid.left(t)) / home.grid.width(t), ry = (y - home.grid.top(t)) / home.grid.height(t);
-        boolean merge = rx>.24f && rx<.76f && ry>.2f && ry<.8f && !held.widget() && !held.group() && !t.widget();
-        boolean end = home.rtl() ? rx<.5f : rx>.5f;
-        if (hover != t || center != merge || (!merge && end != after)) {
-            clearHover();
-            hover = t;
-            after = end;
-            center = merge;
-            home.handler.postDelayed(over, merge ? 360 : 70);
+        // Hit testing stays on the original lattice. Do not turn the newly
+        // opened space back into a folder if the finger slides inside it.
+        if (previewed && proposal != null && !center && !held.widget()
+                && slot >= 0 && slot == proposal.slot && pendingPage == home.page) return;
+        float rx = t == null ? x / board.getWidth() : (x - g.left(t)) / g.width(t);
+        float ry = t == null ? 0 : (y - g.top(t)) / g.height(t);
+        boolean merge = t != null && t != held && !t.widget() && !held.widget() && !held.group()
+                && rx > .24f && rx < .76f && ry > .20f && ry < .80f;
+        boolean end = home.rtl() ? rx < .5f : rx > .5f;
+        if (held.widget() || (!onDock && (t == null || t == held))) end = false;
+        if (pendingPage == home.page && slot == pendingSlot && hover == t
+                && center == merge && (merge || after == end)) return;
+        resetHover(true);
+        pendingPage = home.page;
+        pendingSlot = slot;
+        hover = t;
+        after = end;
+        center = merge;
+        if (onDock) {
+            proposal = DropPlan.dock(home.items, held, t, g.cols, g.rows, end, merge);
+        } else {
+            proposal = DropPlan.grid(home.items, held, home.page, g.cols, g.rows,
+                    g.dockEnabled, slot, grabColumn, grabBottom, end, merge);
+        }
+        if (merge) home.handler.postDelayed(over, FOLDER_DELAY);
+        else if (proposal != null) {
+            if (proposal.moves.size() == 1 && proposal.slot >= 0 && held.page != DOCK) preview();
+            else home.handler.postDelayed(over, INSERT_DELAY);
         }
     }
 
@@ -228,45 +264,37 @@ final class BoardInput {
         home.handler.removeCallbacks(hold);
         home.handler.removeCallbacks(flip);
         edge = 0;
-        Tile menu = commit && dragging && !moved && !sizing ? held : null;
+        Tile menu = commit && (dragging || menuOnly) && !moved && !sizing ? held : null;
+        menuOnly = false;
         if (dragging && moved) {
             Tile focus = held;
             boolean merged = false;
-            if (commit) {
-                // A fast drop can beat the hover timer. Only merging needs a dwell.
-                if (!center && hover != null && !previewed) preview();
-                if (!sizing && vacant >= 0) {
-                    edit.drop(home.page, home.grid.cols, home.grid.rows, vacant);
-                } else if (combine != null) {
+            boolean animate = !previewed;
+            if (commit && !sizing) {
+                if (combine != null) {
+                    // Preserve the destination and every unrelated manual gap.
+                    GridPlacement.remember(home.items, home.grid.rows);
                     merged = move(home.items, held, combine, false, true);
                     focus = combine;
-                }
-                else if (!sizing && home.grid.dockEnabled && !held.widget()
-                        && lastY >= home.grid.dockTop && lastY < home.grid.dockTop + home.grid.dockHeight
-                        && home.dockItems.size() < MAX_PINS) {
-                    held.pinned = true;
-                } else if (!sizing && hover == null && hit(lastX, lastY) == null) {
-                    if (held.widget() && home.grid.slotAt(lastX, lastY) >= 0)
+                    commit = merged;
+                } else {
+                    if (proposal == null && held.widget() && home.grid.slotAt(lastX, lastY) >= 0)
                         home.tell(home.tr("المساحة ما تكفي لحجم الودجت", "The widget needs more space"));
-                    commit = false;
+                    commit = proposal != null && proposal.commit();
                 }
             }
             if (!commit) {
                 edit.cancel();
                 home.page = edit.page;
             }
-            showVacancy(-1);
             clearHover();
             dragging = false;
             home.ghost.setVisibility(View.GONE);
             home.ghost.setImageDrawable(null);
-            if (commit) {
-                home.store.edited();
-            }
-            home.reflow(false, merged, commit ? focus : null);
+            if (commit) home.store.edited();
+            home.reflow(commit && animate && !sizing && !merged, merged, commit ? focus : null);
             if (!commit) home.board.snapCurrentTiles();
             else if (home.views.get(focus) != null) home.board.resetTile(home.views.get(focus));
-
             edit = null;
         }
         if (sizing) home.widgets.finishResize();
@@ -338,7 +366,10 @@ final class BoardInput {
                 drag(x, y);
                 return true;
             }
-            if (longHeld) return true;
+            if (longHeld) {
+                if (menuOnly && Math.hypot(dx, dy) > slop) menuOnly = false;
+                return true;
+            }
             if (!swiping && !scrollWidget && Math.hypot(dx, dy) > slop) {
                 home.handler.removeCallbacks(hold);
                 horizontal = Math.abs(dx) > Math.abs(dy);
@@ -358,6 +389,7 @@ final class BoardInput {
         if (act == MotionEvent.ACTION_UP) {
             home.handler.removeCallbacks(hold);
             if (dragging || longHeld) {
+                if (menuOnly && Math.hypot(dx, dy) > slop) menuOnly = false;
                 // The destination layer can still be sliding in on a fast cross-page drop.
                 if (dragging && board.settling()) board.settled();
                 if (dragging) drag(x, y);

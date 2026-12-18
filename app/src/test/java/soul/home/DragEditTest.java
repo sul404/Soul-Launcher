@@ -16,10 +16,12 @@ public class DragEditTest {
         Tile target = tiles.get(0), held = tiles.get(9);
         List<Tile> original = new ArrayList<>(tiles);
         DragEdit edit = new DragEdit(tiles, held, 0);
-        assertTrue(edit.place(target,false,true,4));
-        assertFalse(target.pinned);
-        assertTrue(held.pinned);
-        assertSame(held, tiles.get(0));
+        DropPlan preview = DropPlan.dock(tiles,held,target,4,4,false,false);
+        assertNotNull(preview);
+        assertTrue(target.pinned);
+        assertFalse(held.pinned);
+        assertSame(held, preview.pins.get(0));
+        assertSame(target, tiles.get(0));
         edit.cancel();
         assertFalse(held.pinned);
         assertTrue(target.pinned);
@@ -35,7 +37,7 @@ public class DragEditTest {
         List<Tile> items = new ArrayList<>(Arrays.asList(app, widget));
         arrange(items, 5, 6, true);
         DragEdit edit = new DragEdit(items,widget,2);
-        assertFalse(edit.place(app,false,true,1));
+        assertNull(DropPlan.dock(items,widget,app,5,6,false,false));
         widget.w = 5;
         widget.h = 6;
         edit.cancel();
@@ -50,8 +52,7 @@ public class DragEditTest {
         Tile a = new Tile("a"), b = new Tile("b");
         b.pinned = true;
         List<Tile> tiles = new ArrayList<>(Arrays.asList(a));
-        DragEdit edit = new DragEdit(tiles, a, 0);
-        assertFalse(edit.place(b,true,true,4));
+        assertNull(DropPlan.dock(tiles,a,b,4,4,true,false));
         assertFalse(a.pinned);
         assertTrue(b.pinned);
     }

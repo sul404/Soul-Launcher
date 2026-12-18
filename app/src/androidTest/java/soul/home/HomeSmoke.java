@@ -150,6 +150,58 @@ public final class HomeSmoke extends Instrumentation {
         home.handler.removeCallbacks(home.board.input.hold);
         home.board.input.hold.run();
     }
+    private boolean containsText(View v, String text) {
+        if(v instanceof TextView && text.contentEquals(((TextView)v).getText()))return true;
+        if(v instanceof ViewGroup) {
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++) if(containsText(g.getChildAt(i),text))return true;
+        }
+        return false;
+    }
+
+    private void checkActions() {
+        String before=WorkspaceCodec.encode(home.items);
+        AppEntry probe=home.apps.values().stream().filter(e->e.pkg.equals(getContext().getPackageName()))
+                .findFirst().orElseThrow(()->new AssertionError("Menu test fixture missing"));
+        Tile app=home.items.stream().filter(t->t.apps.contains(probe.id)).findFirst().get();
+        check(app.page==0,"Probe expected on the first page");
+        beginMove(app);
+        check(home.ui.sheet==null,"Menu displayed before release");
+        touch(MotionEvent.ACTION_UP,home.grid.left(app)+home.grid.cw/2f,home.grid.top(app)+home.grid.ch/2f);
+        check(home.ui.sheet!=null,"Hold and release did not show a menu");
+        View root=home.ui.sheet.getWindow().getDecorView();
+        check(containsText(root,home.tr("معلومات التطبيق","App info")),"Missing info");
+        check(containsText(root,home.tr("إلغاء التثبيت","Uninstall")),"Missing uninstall");
+        home.ui.close();
+        AppEntry self=home.apps.values().stream().filter(e->e.pkg.equals(home.getPackageName())).findFirst().get();
+        check(!home.actions.apps.removable(self),"Launcher offered to remove itself");
+        Intent request=AppActions.uninstallPrompt(probe.pkg);
+        check(Intent.ACTION_DELETE.equals(request.getAction())&&("package:"+probe.pkg).equals(request.getDataString()),
+                "Wrong removal request");
+        home.actions.apps.fromSearch(probe);
+        check(containsText(home.ui.sheet.getWindow().getDecorView(),home.tr("إظهار على الشاشة الرئيسية","Show on home screen")),
+                "Search has no reveal action");
+        home.actions.apps.reveal(probe.id);
+        check(home.ui.sheet==null&&home.page==app.page,"Search did not navigate to app");
+        check(before.equals(WorkspaceCodec.encode(home.items)),"Menu changed layout");
+    }
+
+    private void checkFolderDwell() {
+        Tile source=home.items.get(0), target=home.items.get(2);
+        float x=home.grid.left(target)+home.grid.cw*.5f, y=home.grid.top(target)+home.grid.ch*.5f;
+        String snapshot=WorkspaceCodec.encode(home.items);
+        home.store.save();
+        beginMove(source);
+        touch(MotionEvent.ACTION_MOVE,x,y);
+        check(home.board.input.combine==null,"Center merged without a pause");
+        home.board.input.over.run();
+        check(home.board.input.combine==target&&!target.group(),"Dwell must only arm a folder");
+        touch(MotionEvent.ACTION_UP,x,y);
+        check(target.group()&&!home.items.contains(source),"Folder not committed");
+        home.store.undo();
+        check(snapshot.equals(WorkspaceCodec.encode(home.items)),"Dwell undo lost layout");
+    }
+
     private void exerciseMoves(SharedPreferences prefs){
         Tile source=home.items.get(0),target=home.items.get(2);
         String baseline=WorkspaceCodec.encode(home.items);
@@ -160,7 +212,10 @@ public final class HomeSmoke extends Instrumentation {
         check(home.board.input.dragging&&home.ghost.getVisibility()==View.GONE,"Menu allocated drag preview");
         touch(MotionEvent.ACTION_MOVE,x,y);
         home.board.input.over.run();
-        check(home.items.get(0)!=source,"Preview did not move");
+        check(home.items.get(0)==source&&baseline.equals(WorkspaceCodec.encode(home.items)),
+                "Preview changed stored coordinates");
+        check(home.board.input.vacant==2&&home.board.input.hit(x,y)==target,
+                "Preview changed hit map or missing insertion outline");
         touch(MotionEvent.ACTION_CANCEL,x,y);
         check(home.items.get(0)==source&&home.views.get(source).isShown(),"Cancelled drag left hidden tile");
         check(baseline.equals(WorkspaceCodec.encode(home.items)),"Cancel changed layout");
@@ -419,6 +474,8 @@ public final class HomeSmoke extends Instrumentation {
                 home.ui.close();home.performSwipe(0,home.d(150),0);
             });
             ui(()->{check(home.ui.sheet.isShowing()&&!home.ui.settingsScreen,"Search missing or opened settings");home.ui.close();});
+            ui(this::checkActions);
+            ui(this::checkFolderDwell);
             ui(()->exerciseMoves(prefs));
             ui(()->{
                 if (home.items.size() % (home.grid.rows * home.grid.cols) == 0)
@@ -540,7 +597,7 @@ public final class HomeSmoke extends Instrumentation {
                 homeKey();
                 home.finish();
             });
-            result.putString("stream","SOUL_SMOKE_OK  Cold restore, portrait, three swipes each way, interrupted swipes, painted icons, mirrored pages, headerless folder Back/outside, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, exact empty cells, cross-page release, reload, cancel, undo, reduced motion, drag lock, groups, dock, inline widget resize and removal, widget identity and snapshot recovery\n");
+            result.putString("stream","SOUL_SMOKE_OK  App menu on release, search reveal, folder dwell, independent previews, cold restore, portrait, three swipes each way, interrupted swipes, painted icons, mirrored pages, headerless folder Back/outside, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, exact empty cells, cross-page release, reload, cancel, undo, reduced motion, drag lock, groups, dock, inline widget resize and removal, widget identity and snapshot recovery\n");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable ex){
             result.putString("stream","SOUL_SMOKE_FAILED  "+android.util.Log.getStackTraceString(ex));

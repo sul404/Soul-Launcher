@@ -145,6 +145,22 @@ final class WidgetController {
         return fallback;
     }
 
+    void appWidgets(LinearLayout body, AppEntry entry) {
+        if (home.grid.locked) return;
+        ArrayList<AppWidgetProviderInfo> matches = new ArrayList<>();
+        try {
+            List<AppWidgetProviderInfo> providers = Build.VERSION.SDK_INT >= 26
+                    ? wm.getInstalledProvidersForPackage(entry.pkg, entry.user) : wm.getInstalledProviders();
+            for (AppWidgetProviderInfo p : providers) {
+                if ((p.widgetCategory & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) != 0
+                        && entry.pkg.equals(p.provider.getPackageName()) && entry.user.equals(p.getProfile()))
+                    matches.add(p);
+            }
+        } catch (RuntimeException unavailable) { return; }
+        if (!matches.isEmpty()) home.ui.row(body, R.drawable.ic_shapes, home.tr("ودجات التطبيق", "App widgets"),
+                Integer.toString(matches.size()), () -> widgetGroup(entry.name, matches));
+    }
+
     void widgets() {
         LinearLayout body = home.ui.settingsPage(SettingsUi.Page.WIDGETS, home.tr("الودجات", "Widgets"), home.settings::settings);
         TreeMap<String, ArrayList<AppWidgetProviderInfo>> groups = new TreeMap<>(Collator.getInstance());
