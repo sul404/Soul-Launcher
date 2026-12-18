@@ -95,7 +95,7 @@ public final class Home extends Activity {
     }
 
     boolean rtl() {
-        return getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        return ar || getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
     }
 
     @Override protected void onCreate(Bundle state) {
@@ -172,6 +172,7 @@ public final class Home extends Activity {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(unlockReceiver, unlocked, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(unlockReceiver, unlocked);
         unlockRegistered = true;
+        board.setHapticFeedbackEnabled(prefs.getBoolean("haptics",true));
         board.setOnLongClickListener(v -> {
             if (board.input.busy()) return false;
             settings.settings();
@@ -512,6 +513,7 @@ public final class Home extends Activity {
     }
 
     void refreshGrid() {
+        board.setHapticFeedbackEnabled(prefs.getBoolean("haptics",true));
         grid.dimensions();
         render(false);
         if (settings.updateSample != null) settings.updateSample.run();

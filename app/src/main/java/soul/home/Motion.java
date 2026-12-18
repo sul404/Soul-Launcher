@@ -12,7 +12,12 @@ import android.view.WindowManager;
 /** Animation policy shared by the workspace, folders, panels and drag feedback. */
 final class Motion {
     private final Home home;
-    private final Runnable idle = () -> rate(false);
+    private final Runnable idle = new Runnable() {
+        @Override public void run() {
+            if (home.active && home.board.busy()) home.handler.postDelayed(this, 500);
+            else rate(false);
+        }
+    };
     private int speed = 1;
     private boolean boost, haptics, elevated;
     int holdTime;

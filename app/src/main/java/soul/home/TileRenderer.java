@@ -42,8 +42,10 @@ final class TileRenderer {
             else if (t.group()) home.actions.folder(t);
             else home.catalog.launch(t.apps.get(0));
         });
+        content.setHapticFeedbackEnabled(home.prefs.getBoolean("haptics",true));
         content.setOnLongClickListener(v -> {
-            if (!home.actions.selecting && !home.board.input.busy()) home.actions.options(t);
+            if (home.actions.selecting || home.board.input.busy()) return false;
+            home.actions.options(t);
             return true;
         });
         bind(content, t, w, h);
@@ -103,6 +105,13 @@ final class TileRenderer {
                 content.addView(image, size, size);
             }
             size(image, size);
+            // Frames surround the complete icon, including badges. Never crop
+            // a pre-masked bitmap or change the target's cell dimensions.
+            int frame = home.grid.frame;
+            int inset = frame == 0 ? 0 : Math.max(1,Math.round(size*.115f));
+            image.setPadding(inset, inset, inset, inset);
+            image.setBackground(frame == 0 ? null : home.ui.box(Home.alpha(home.ui.key, 220),
+                    Math.round(size / home.density * (frame == 1 ? .29f : .5f))));
             bindIcon(image, id);
             title = entry == null ? home.tr("متوقف", "Paused") : entry.name;
             content.setContentDescription(title);

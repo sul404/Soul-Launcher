@@ -181,10 +181,13 @@ public final class HomeSmoke extends Instrumentation {
             home.board.jumpTo(0);
             ImageView icon=findControl(home.views.get(home.items.get(0)),ImageView.class);
             check(icon!=null && icon.getColorFilter()!=null,"Grayscale not applied");
-            prefs.edit().remove("motionSpeed").remove("pressFeedback").remove("rememberPage")
+            prefs.edit().putInt("frame",2).apply();
+            home.refreshGrid();
+            check(icon.getPaddingLeft()>0 && icon.getBackground()!=null,"Framed icon lost inset");
+            prefs.edit().remove("frame").remove("motionSpeed").remove("pressFeedback").remove("rememberPage")
                     .remove("mono").remove("indicator").apply();
             home.refreshGrid();
-            check(icon.getColorFilter()==null,"Filter was not cleared");
+            check(icon.getColorFilter()==null && icon.getPaddingLeft()==0 && icon.getBackground()==null,"Icon effects were not cleared");
             home.settings.options.surfaces();
         });
         capture("details");
@@ -588,6 +591,9 @@ public final class HomeSmoke extends Instrumentation {
             check(firstHits > 0, "No icons read from persistent cache before first draw");
             checkPaintedPage(0);
             IconStore.memory.evictAll(); // attached icons must survive a complete LRU eviction
+            // Force a real package revalidation without changing its image.
+            for (AppEntry e : home.apps.values())
+                if (e.pkg.equals(getContext().getPackageName())) home.artwork.invalidate(e.id);
             home.render(false);
         });
         for (int n=0; n<6; n++) {

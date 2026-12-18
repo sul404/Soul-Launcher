@@ -97,7 +97,7 @@ final class HomeUi {
     TextView label(String s, int size, int color) {
         TextView t = new TextView(home);
         t.setText(s);
-        t.setTextSize(size);
+        t.setTextSize(size + (home.ar ? 1 : 0));
         t.setTextColor(color);
         t.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
         t.setIncludeFontPadding(true);
@@ -163,6 +163,7 @@ final class HomeUi {
         settingsScreen = fullScreen;
         refreshResults = null;
         LinearLayout pane = line(true);
+        pane.setLayoutDirection(home.rtl() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         pane.setBackground(box(bg, fullScreen ? 0 : 30));
         int nav = !fullScreen && Build.VERSION.SDK_INT >= 35 ? home.root.getPaddingBottom() : 0;
         pane.setPadding(home.d(16), home.d(fullScreen ? 16 : 10), home.d(16), home.d(12) + nav);

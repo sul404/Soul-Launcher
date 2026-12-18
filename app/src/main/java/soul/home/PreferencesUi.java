@@ -27,6 +27,7 @@ final class PreferencesUi {
         card.setBackground(ui.box(ui.key, 24));
         LinearLayout text = ui.line(true);
         text.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        text.setPaddingRelative(0,0,home.d(10),0);
         text.addView(ui.label(tr("الشاشة الرئيسية", "Home screen"), 14, ui.muted));
         TextView value = ui.label(home.settings.dimensionsText(), 20, ui.ink);
         value.setTypeface(Typeface.DEFAULT_BOLD);
@@ -101,7 +102,7 @@ final class PreferencesUi {
         ui.section(l,tr("يعتمد على الشاشة والنظام ويتوقف عند الخمول. قد يزيد استهلاك البطارية.",
                 "Available on supported screens. Returns to system control when idle. May use more battery."));
         choice(l,tr("مدة الضغط المطوّل","Touch and hold"),"holdTime",1,labels("قصيرة|النظام|طويلة","Short|System|Long"),home.motion::read);
-        ui.toggle(l,R.drawable.ic_hand,tr("اهتزاز عند السحب والتجميع","Haptic feedback"),"haptics",true,home.motion::read);
+        ui.toggle(l,R.drawable.ic_hand,tr("اهتزاز عند السحب والتجميع","Haptic feedback"),"haptics",true,home::refreshGrid);
         ui.section(l,tr("يحترم سول مهلة الضغط المطوّل الممتدة في إعدادات تسهيل الاستخدام.",
                 "Extended touch-and-hold delays in Android accessibility settings take priority."));
     }
@@ -110,6 +111,8 @@ final class PreferencesUi {
         LinearLayout l = ui.settingsPage(Page.SURFACES,tr("تفاصيل الشاشة","Home details"),home.settings::settings);
         choice(l,tr("تعتيم خلفية الهاتف","Wallpaper dimming"),"dim",1,labels("بدون|خفيف|داكن","None|Light|Dark"),ui::palette);
         choice(l,tr("مؤشر الصفحات","Page indicator"),"indicator",0,labels("نقاط|رقم|مخفي","Dots|Number|Hidden"),home::updateDots);
+        choice(l,tr("إطار الأيقونات","Icon frame"),"frame",0,
+                labels("أصلي|مستدير|دائري","Original|Rounded|Circle"),home::refreshGrid);
         ui.toggle(l,R.drawable.ic_palette,tr("أيقونات بتدرج رمادي","Grayscale icons"),"mono",false,home::refreshGrid);
         ui.toggle(l,R.drawable.ic_home_line,tr("خلفية دوك شفافة","Transparent dock"),"clearDock",false,home.board::layoutRail);
         choice(l,tr("أعمدة المجلد","Folder columns"),"folderColumns",1,new String[]{"2","3","4"}, () -> {});

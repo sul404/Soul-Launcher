@@ -11,6 +11,7 @@ import static soul.home.Layout.columns;
 final class GridMetrics {
     private final Home home;
     int cols = 5, rows = 7, cw, ch, startTop, iconPercent, dockHeight, dockTop, side, gridLeft, bottomSpace;
+    int frame;
     boolean dockEnabled, labels, locked, reduceMotion, mirror, mono;
 
     GridMetrics(Home home) {
@@ -23,6 +24,7 @@ final class GridMetrics {
         locked = home.prefs.getBoolean("lockDrag", false);
         home.motion.read();
         mirror = home.prefs.getBoolean("mirror", false);
+        frame = home.prefs.getInt("frame", 0);
         mono = home.prefs.getBoolean("mono", false);
         labels = home.prefs.getBoolean("labels", false);
         iconPercent = home.prefs.getInt("icon", 84);

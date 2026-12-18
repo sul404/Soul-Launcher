@@ -181,7 +181,12 @@ final class Artwork {
             } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {}
             boolean current = !force && prior != null && updated > 0 && updated == prior.updated;
             Bitmap pixels = current ? prior.pixels : read(pm, entry, edge);
-            Icon icon = current ? prior : pixels == null ? null : new Icon(entry.id, configuration, updated, pixels);
+            // A package-change broadcast can describe a component toggle or
+            // metadata change. Compare on the worker, before touching any view.
+            boolean same = current || (prior != null && pixels != null && prior.pixels.sameAs(pixels));
+            Icon icon = same ? prior : pixels == null ? null : new Icon(entry.id, configuration, updated, pixels);
+            Icon record = same && updated > 0 && prior.updated != updated
+                    ? new Icon(entry.id, configuration, updated, prior.pixels) : icon;
             if (!request.cancelled) ui.post(() -> {
                 if (waiting.get(entry.id) != request) return;
                 if (icon == null && entry.info == null && request.entry.info != null) {
@@ -193,7 +198,7 @@ final class Artwork {
                 verified.add(entry.id);
                 changed.remove(entry.id);
                 show(request, icon);
-                if (request.personal && !current) store.save(icon);
+                if (request.personal && record != prior) store.save(record);
             });
         });
     }
