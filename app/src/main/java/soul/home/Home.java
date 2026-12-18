@@ -382,8 +382,18 @@ public final class Home extends Activity {
 
     void reflow(boolean animate, boolean refreshContent, Tile focus) {
         if (grid.cw <= 0 || grid.ch <= 0 || board.getWidth() <= 0 || board.getHeight() <= 0) return;
+        // Keep the same visible content when an earlier page disappears.
+        int previousPages = pages;
+        Tile anchor = null;
+        if (focus == null && page > 0) {
+            for (Tile tile : items) if (tile.page == page && !(grid.dockEnabled && tile.pinned)) {
+                anchor = tile;
+                break;
+            }
+        }
         pages = arrange(items, grid.cols, grid.rows, grid.dockEnabled);
         if (focus != null && focus.page != DOCK) page = focus.page;
+        else if (pages < previousPages && anchor != null && anchor.page != DOCK) page = anchor.page;
         page = Math.max(0, Math.min(page, pages - 1));
         dockItems.clear();
         for (Tile t : items) if (t.page == DOCK) dockItems.add(t);

@@ -31,6 +31,7 @@ final class WorkspaceStore {
 
     private void persist(boolean userEdit) {
         if (home.items.isEmpty() && !userEdit) return;
+        GridPlacement.compactPages(home.items, home.prefs.getBoolean("dock", false));
         String next = WorkspaceCodec.encode(home.items);
         if (next.equals(lastSnapshot)) return;
         Set<String> inventory = WorkspaceCodec.inventory(home.items);
@@ -52,6 +53,7 @@ final class WorkspaceStore {
         if (restored.isEmpty()) return;
         home.items.clear();
         home.items.addAll(restored);
+        GridPlacement.compactPages(restored, home.prefs.getBoolean("dock", false));
         lastInventory = WorkspaceCodec.inventory(restored);
         lastSnapshot = WorkspaceCodec.encode(restored);
         if (!lastSnapshot.equals(primary) || backup == null) {

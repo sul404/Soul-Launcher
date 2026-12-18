@@ -1,5 +1,6 @@
 package soul.home;
 
+import android.app.Dialog;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.os.SystemClock;
@@ -21,7 +22,7 @@ final class BoardInput {
     private final DropPreview preview;
     private DropPlan proposal;
     private int pendingSlot = -2, pendingPage = -2;
-    private boolean menuOnly;
+    private Dialog holdMenu;
     private static final int INSERT_DELAY = 145, FOLDER_DELAY = 380;
     float x0, y0, grabX, grabY, pageStart, lastX, lastY;
     boolean stopped = true, dragging, sizing, swiping, moved, longHeld, scrollWidget, horizontal;
@@ -74,7 +75,7 @@ final class BoardInput {
             return;
         }
         if (home.grid.locked) {
-            if (!held.group() && !held.widget()) menuOnly = true;
+            if (!held.group() && !held.widget()) showHoldMenu();
             else home.actions.lockNotice();
             return;
         }
@@ -82,6 +83,27 @@ final class BoardInput {
         if (child == null || child.getWidth() < 1 || child.getHeight() < 1) return;
         dragging = true;
         if (held.widget()) board.widgetEditor.show(held);
+        else showHoldMenu();
+    }
+
+    private void showHoldMenu() {
+        if (!home.items.contains(held)) return;
+        // The original window must keep this pointer until UP or CANCEL.
+        home.ui.holding = true;
+        try {
+            home.actions.options(held);
+            holdMenu = home.ui.sheet;
+        } finally {
+            home.ui.holding = false;
+        }
+    }
+
+    private void releaseMenu(boolean keep) {
+        Dialog menu = holdMenu;
+        holdMenu = null;
+        if (menu == null || home.ui.sheet != menu) return;
+        if (keep) menu.getWindow().clearFlags(HomeUi.HOLD_FLAGS);
+        else home.ui.close();
     }
 
     // Capture a bounded ghost only after a move has crossed the touch slop.
@@ -187,7 +209,10 @@ final class BoardInput {
 
     void drag(float x, float y) {
         if (!moved && Math.hypot(x - x0, y - y0) < (sizing ? Math.max(1, slop / 2) : slop)) return;
-        if (!moved && !startMove()) return;
+        if (!moved) {
+            releaseMenu(false);
+            if (!startMove()) return;
+        }
         moved = true;
         if (sizing) {
             int w = Math.min(edit.width, home.grid.cols)
@@ -264,8 +289,7 @@ final class BoardInput {
         home.handler.removeCallbacks(hold);
         home.handler.removeCallbacks(flip);
         edge = 0;
-        Tile menu = commit && (dragging || menuOnly) && !moved && !sizing ? held : null;
-        menuOnly = false;
+        releaseMenu(commit && !moved && !sizing);
         if (dragging && moved) {
             Tile focus = held;
             boolean merged = false;
@@ -309,7 +333,6 @@ final class BoardInput {
         removing = removeArmed = false;
         board.widgetEditor.pressRemove(false);
         home.board.flush();
-        if (menu != null) home.actions.options(menu);
     }
 
     private boolean down(MotionEvent event, float x, float y) {
@@ -334,7 +357,7 @@ final class BoardInput {
         }
         board.widgetEditor.dismiss();
         held = hit(x, y);
-        home.handler.postDelayed(hold, Math.max(340, ViewConfiguration.getLongPressTimeout() - 65));
+        home.handler.postDelayed(hold, ViewConfiguration.getLongPressTimeout());
         return board.dispatchChildren(event);
     }
 
@@ -367,7 +390,7 @@ final class BoardInput {
                 return true;
             }
             if (longHeld) {
-                if (menuOnly && Math.hypot(dx, dy) > slop) menuOnly = false;
+                if (!dragging && Math.hypot(dx, dy) > slop) releaseMenu(false);
                 return true;
             }
             if (!swiping && !scrollWidget && Math.hypot(dx, dy) > slop) {
@@ -389,7 +412,7 @@ final class BoardInput {
         if (act == MotionEvent.ACTION_UP) {
             home.handler.removeCallbacks(hold);
             if (dragging || longHeld) {
-                if (menuOnly && Math.hypot(dx, dy) > slop) menuOnly = false;
+                if (!dragging && Math.hypot(dx, dy) > slop) releaseMenu(false);
                 // The destination layer can still be sliding in on a fast cross-page drop.
                 if (dragging && board.settling()) board.settled();
                 if (dragging) drag(x, y);

@@ -23,11 +23,7 @@ final class TileRenderer {
     }
 
     private void bindIcon(ImageView image, String id) {
-        AppEntry entry = home.apps.get(id);
-        if (entry != null && entry.pkg.equals(home.getPackageName())) {
-            image.setTag(null);
-            image.setImageResource(R.drawable.soul_mark);
-        } else home.artwork.load(image, entry);
+        home.artwork.load(image, home.apps.get(id));
     }
 
     View appView(Tile t, int w, int h) {
@@ -39,7 +35,7 @@ final class TileRenderer {
             else home.catalog.launch(t.apps.get(0));
         });
         content.setOnLongClickListener(v -> {
-            if (!home.actions.selecting) home.actions.options(t);
+            if (!home.actions.selecting && !home.board.input.busy()) home.actions.options(t);
             return true;
         });
         bind(content, t, w, h);

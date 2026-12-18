@@ -85,7 +85,7 @@ final class TileActions {
             grid.addView(v, w, h);
         }
         int rows = (group.apps.size() + columns - 1) / columns;
-        home.ui.folder(title(group), grid, w * columns, h * rows);
+        home.ui.folder(home.views.get(group), title(group), grid, w * columns, h * rows);
     }
 
     private void memberOptions(Tile group, String id) {

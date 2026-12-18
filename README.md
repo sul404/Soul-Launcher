@@ -1,13 +1,13 @@
-# Soul Launcher 0.4.1
+# Soul Launcher 0.4.2
 
-Soul is an Android home screen with automatic app discovery, a bottom-up grid, optional dock and widgets. The application ID is `com.sul404.soul`, the Android namespace is `soul.home` and the version code is **11**. The minimum Android API is 24.
+Soul is an Android home screen with automatic app discovery, a bottom-up grid, optional dock and widgets. The application ID is `com.sul404.soul`, the Android namespace is `soul.home` and the version code is **12**. The minimum Android API is 24.
 
 ## Using Soul
 
 - Choose Soul as your default home when prompted. You can skip usage access. The initial order prioritizes phone, camera, Telegram and WhatsApp, followed by foreground time over 28 days when allowed. Manual changes persist between launches.
 - Tap the Soul Launcher app icon to open full-screen settings. Holding empty space also opens settings. The home activity requests portrait orientation. Pressing Home again on an already visible desktop keeps the current page without replaying its transition.
 - In **Grid & icons**, choose 3–6 columns, 4–10 rows, icon scale, app labels, a four-place dock, drag lock and reduced motion. Scale only changes artwork. Every application and folder takes one cell, including those saved by earlier versions. Drag lock prevents moving tiles while leaving app information available. Explicit selection and organization in settings remain available.
-- Hold an app and release without moving for app info, uninstall when available, or its widgets. Long-press a search result for the same actions or to reveal its location. Drop it on an empty cell to keep it there. The outline marks the exact footprint, including for widgets. Drag near another icon's edge to insert, or pause at its center to group. Open a folder to see just its apps. Press Back or tap outside to dismiss it. Hold a folder to rename or split it. Hold an app inside for its actions, including moving it out. Hold near a screen edge while dragging to turn pages. Multi-selection supports grouping, moving and alphabetical sorting.
+- Hold an app until the haptic tick. The action menu appears while the finger is still down. Release to use it, or move the same finger to drag without another press. Long-press a search result for the same actions or to reveal its location. Drop it on an empty cell to keep it there. The outline marks the exact footprint, including for widgets. Drag near another icon's edge to insert, or pause at its center to group. Opening a folder expands a translucent card from its tile. The desktop dims, with blur on supported Android 12+ hardware. Reduced motion skips the transition and uses dimming alone. Press Back or tap outside to dismiss it. Hold a folder to rename or split it. Hold an app inside for its actions, including moving it out. Hold near a screen edge while dragging to turn pages. Multi-selection supports grouping, moving and alphabetical sorting.
 - Widgets can span multiple cells. Hold a widget to show its controls. Drag the arc at the top end to resize it, or tap the circled × to remove it without leaving Home. The provider determines the allowed axes, minimum and maximum dimensions, and content. The launcher retains the same widget ID when moving or resizing it.
 - Swipe horizontally to turn pages. The pages share a single scrolling container and keep their icon views when you move away. Direction can be reversed. At the boundary, a swipe only launches an assigned shortcut. Swipe up also requires an assignment. Choose **Gestures** to assign or clear an app. Down can do nothing, search, open notifications or quick settings, or split the two panels by starting side. A swipe never opens shortcut setup.
 - On the main settings screen, undo the last compatible arrangement change. Undo expires if the set of apps or widget IDs changes. Removing a widget releases its ID and is not undoable.
@@ -22,7 +22,7 @@ Soul is an Android home screen with automatic app discovery, a bottom-up grid, o
 
 ## Storage and privacy
 
-The launcher reads existing `soul.home.v2` preferences. Optional layout fields store the folder name and position (page, logical column, row from the bottom). Older rows are placed automatically, filling gaps around widgets. A second snapshot in the same preferences file helps recover malformed layout data. This does not protect against clearing application data or uninstalling. Widget IDs and personal app labels remain local. Android backup is disabled.
+The launcher reads existing `soul.home.v2` preferences. Optional layout fields store the folder name and position (page, logical column, row from the bottom). Empty pages are removed from saved and displayed page numbers while gaps inside a page stay in place. The dock cannot hold an empty page open. Older rows are placed automatically, filling gaps around widgets. A second snapshot in the same preferences file helps recover malformed layout data. This does not protect against clearing application data or uninstalling. Widget IDs and personal app labels remain local. Android backup is disabled.
 
 The application requests no INTERNET permission. Search ranks exact names, prefixes, substrings and package names. With no local match, submitting a query opens an external browser. The optional accessibility service only opens system panels, with no window-content access or gesture injection.
 
@@ -34,7 +34,7 @@ The application requests no INTERNET permission. Search ranks exact names, prefi
 | Profile-aware discovery, removal checks, cached icons and search | AppCatalog, AppEntry, RemovalGuard, Artwork, AppPicker |
 | Packing, coordinates and pointer lookup | Layout, GridPlacement, GridMetrics, CellIndex |
 | Page scrolling, gestures and reversible edits | Board, BoardInput, DragEdit, DropPlan, DropPreview |
-| Icons, folders and multi-selection | TileRenderer, TileActions, AppActions |
+| Icons, folders and multi-selection | TileRenderer, TileActions, AppActions, FolderDialog |
 | Widget binding, size negotiation and provider views | WidgetController, WidgetHost |
 | Layout validation, backup and undo | WorkspaceCodec, WorkspaceStore |
 | Theme, settings navigation and system panels | HomeUi, SettingsUi, Panels |

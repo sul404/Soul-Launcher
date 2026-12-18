@@ -76,6 +76,12 @@ final class Artwork {
             view.setImageDrawable(pm.getDefaultActivityIcon());
             return;
         }
+        if (entry.pkg.equals(view.getContext().getPackageName())) {
+            // In-app items have no platform icon mask or overscan crop.
+            view.setTag(null);
+            view.setImageResource(R.drawable.soul_mark);
+            return;
+        }
         String id = entry.id;
         boolean same = id.equals(view.getTag()) && view.getDrawable() != null;
         view.setTag(id);

@@ -26,13 +26,14 @@ final class GridPlacement {
 
     private static final class Page {
         final boolean[] used;
-        int firstFree, number;
+        int firstFree, number, occupants;
 
         Page(int size) {
             used = new boolean[size];
         }
 
         void occupy(Tile t, int page, int slot, int cols, int rows) {
+            occupants++;
             t.page = page;
             t.x = slot % cols;
             int w = Math.min(cols, t.w), h = Math.min(rows, t.h);
@@ -50,11 +51,40 @@ final class GridPlacement {
         }
     }
 
+    // An empty physical page has no record of its own. Renumber saved anchors
+    // before filling holes, otherwise the next install can recreate a deleted
+    // page ahead of a sparsely occupied one. Dock anchors cannot keep a page alive.
+    static boolean compactPages(List<Tile> items, boolean dockEnabled) {
+        TreeMap<Integer, Integer> live = new TreeMap<>();
+        for (Tile t : items) {
+            if (t.cell == null || t.cell.page < 0 || (dockEnabled && t.pinned && !t.widget())) continue;
+            live.put(t.cell.page, 0);
+        }
+        int next = 0;
+        for (java.util.Map.Entry<Integer, Integer> e : live.entrySet()) e.setValue(next++);
+        boolean changed = false;
+        for (Tile t : items) {
+            Cell c = t.cell;
+            if (c == null || c.page < 0) continue;
+            Integer destination = live.get(c.page);
+            if (destination == null) {
+                Integer adjacent = live.ceilingKey(c.page);
+                destination = adjacent == null ? Math.max(0, next - 1) : live.get(adjacent);
+            }
+            if (c.page != destination) {
+                t.cell = new Cell(destination, c.column, c.bottom);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
     // Reserve saved rectangles first. A growing widget can displace an app, but
     // neither collisions nor a narrower grid may silently discard any item.
     static int pack(List<Tile> tiles, int cols, int rows) {
         if (cols < 1 || rows < 1) throw new IllegalArgumentException();
         Layout.normalizeAppFootprints(tiles);
+        compactPages(tiles, false);
         TreeMap<Integer, Page> pages = new TreeMap<>();
         for (Tile t : tiles) {
             t.page = -1;
@@ -89,7 +119,7 @@ final class GridPlacement {
         }
         // Drop wholly empty pages after removals, never the gaps inside a page.
         int count = 0;
-        for (Page p : pages.values()) p.number = count++;
+        for (Page p : pages.values()) if (p.occupants > 0) p.number = count++;
         for (Tile t : tiles) t.page = pages.get(t.page).number;
         return Math.max(1, count);
     }

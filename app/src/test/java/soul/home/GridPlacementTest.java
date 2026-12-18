@@ -43,6 +43,71 @@ public class GridPlacementTest {
         assertEquals(pages, Math.max(1, populated.size()));
     }
 
+    @Test public void removingOnlyTileOnAPageCannotResurrectThatPageOnInstall() {
+        List<Tile> items = apps(3);
+        Tile first = items.get(0), middle = items.get(1), last = items.get(2);
+        first.cell = new GridPlacement.Cell(0, 2, 3);
+        middle.cell = new GridPlacement.Cell(1, 1, 2);
+        last.cell = new GridPlacement.Cell(2, 2, 1);
+        assertEquals(3, arrange(items, 4, 5, false));
+        items.remove(middle);
+        assertEquals(2, arrange(items, 4, 5, false));
+        assertEquals(1, last.cell.page);
+        items.remove(first);
+        assertEquals(1, arrange(items, 4, 5, false));
+        assertEquals(0, last.cell.page);
+        List<Tile> restored = WorkspaceCodec.decode(WorkspaceCodec.encode(items));
+        assertNotNull(restored);
+        restored.add(new Tile("0|installed/.Main"));
+        assertEquals(1, arrange(restored, 4, 5, false));
+        assertEquals(6, slot(restored.get(0), 4, 5));
+        assertEquals(0, slot(restored.get(1), 4, 5));
+    }
+
+    @Test public void dockDoesNotAnchorAnEmptyPageButWidgetsAndGroupsDo() {
+        List<Tile> items = apps(3);
+        Tile pin = items.get(0), folder = items.get(1), last = items.get(2);
+        pin.pinned = true;
+        pin.cell = new GridPlacement.Cell(0, 1, 0);
+        folder.apps.add("0|tools/.Other");
+        folder.cell = new GridPlacement.Cell(1, 3, 1);
+        last.cell = new GridPlacement.Cell(4, 1, 0);
+        Tile widget = widget(13, 2, 2);
+        widget.cell = new GridPlacement.Cell(3, 1, 1);
+        items.add(widget);
+        assertTrue(GridPlacement.compactPages(items, true));
+        assertFalse(GridPlacement.compactPages(items, true));
+        assertEquals(3, arrange(items, 4, 5, true));
+        assertEquals(DOCK, pin.page);
+        assertEquals(0, folder.page);
+        assertEquals(1, widget.page);
+        assertEquals(2, last.page);
+        items.remove(widget);
+        assertEquals(2, arrange(items, 4, 5, true));
+        assertEquals(1, last.cell.page);
+        items.remove(last);
+        items.remove(folder);
+        assertEquals(1, arrange(items, 4, 5, true));
+        assertEquals(DOCK, pin.page);
+    }
+
+    @Test public void emptyPageAfterDragAndMergeIsRemovedAtPersistenceBoundary() {
+        List<Tile> items = apps(4);
+        for (int i = 0; i < items.size(); i++) items.get(i).cell = new GridPlacement.Cell(i, i, 0);
+        arrange(items, 4, 4, false);
+        Tile first = items.get(0), second = items.get(1), third = items.get(2), fourth = items.get(3);
+        assertTrue(DropPlan.grid(items, second, 0, 4, 4, false, 15, 0, 0, false, false).commit());
+        assertTrue(GridPlacement.compactPages(items, false));
+        assertEquals(3, arrange(items, 4, 4, false));
+        assertEquals(15, slot(second, 4, 4));
+        assertTrue(move(items, third, first, false, true));
+        assertTrue(GridPlacement.compactPages(items, false));
+        assertEquals(2, arrange(items, 4, 4, false));
+        assertTrue(first.group());
+        assertEquals(1, fourth.cell.page);
+        assertEquals(3, slot(fourth, 4, 4));
+    }
+
     @Test public void everyVacantCellSurvivesReloadAndKeepsNeighboursInPlace() {
         for (int cols = 3; cols <= 6; cols++) for (int rows = 4; rows <= 10; rows++) {
             int count = cols * rows;

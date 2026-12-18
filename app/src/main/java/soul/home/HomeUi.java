@@ -17,7 +17,6 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
-import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -42,7 +41,9 @@ final class HomeUi {
     final String[] tones = {"black", "silver", "ink", "aqua", "gold", "berry"};
     int tone;
     Dialog sheet;
-    boolean settingsScreen, light;
+    boolean settingsScreen, light, holding;
+    static final int HOLD_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
     int bg, key, ink, muted, selected, onSelected;
     Runnable refreshResults;
 
@@ -123,42 +124,12 @@ final class HomeUi {
         }
     }
 
-    // The surrounding area owns dismissal. The card consumes touches between
-    // icons, so tapping a gap cannot close it or launch an app underneath.
-    void folder(String name, View grid, int width, int height) {
+    void folder(View source, String name, View grid, int width, int height) {
         close();
-        Dialog dialog = new Dialog(home, android.R.style.Theme_Material_NoActionBar);
+        FolderDialog dialog = new FolderDialog(home, source, name, grid, width, height);
         sheet = dialog;
-        FrameLayout outside = new FrameLayout(home);
-        outside.setOnClickListener(v -> {
-            if (sheet == dialog) close();
-        });
-        outside.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        ScrollView body = new ScrollView(home);
-        int pad = home.d(12);
-        body.setPadding(pad, pad, pad, pad);
-        body.setBackground(box(bg, 28));
-        body.setClipToOutline(true);
-        body.setVerticalScrollBarEnabled(false);
-        body.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        body.addView(grid, new ScrollView.LayoutParams(-1, -2));
-        body.setClickable(true);
-        int cardHeight = Math.min(height + 2 * pad, home.desk.getHeight() * 4 / 5);
-        outside.addView(body, new FrameLayout.LayoutParams(width + 2 * pad, cardHeight, Gravity.CENTER));
-        dialog.setContentView(outside);
-        dialog.setTitle(name);
-        dialog.setOnDismissListener(d -> {
-            if (sheet == dialog) sheet = null;
-        });
-        Window window = dialog.getWindow();
-        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        outside.setBackgroundColor(0x4d000000);
-        window.setDimAmount(0f);
-        window.setStatusBarColor(Color.TRANSPARENT);
-        window.setNavigationBarColor(Color.TRANSPARENT);
-        window.setWindowAnimations(0);
-        window.setLayout(-1, -1);
         dialog.show();
+        dialog.getWindow().setLayout(-1, -1);
     }
 
     LinearLayout settingsPage(SettingsUi.Page page, String title, Runnable back) {
@@ -257,6 +228,10 @@ final class HomeUi {
                 refreshResults = null;
             }
         });
+        if (holding) {
+            win.addFlags(HOLD_FLAGS);
+            win.setWindowAnimations(0);
+        }
         if (!reuse) dlg.show();
         if (fullScreen) win.setLayout(-1, -1);
         else {

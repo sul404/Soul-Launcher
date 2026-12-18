@@ -159,6 +159,72 @@ public final class HomeSmoke extends Instrumentation {
         return false;
     }
 
+    private void checkHoldTimeout() {
+        float[] finger=new float[2];
+        ui(()->{
+            Tile tile=home.items.get(0);
+            finger[0]=home.grid.left(tile)+home.grid.cw*.5f;
+            finger[1]=home.grid.top(tile)+home.grid.ch*.5f;
+            touch(MotionEvent.ACTION_DOWN,finger[0],finger[1]);
+            check(home.ui.sheet==null,"Menu on touch-down");
+        });
+        SystemClock.sleep(ViewConfiguration.getLongPressTimeout()+250);
+        ui(()->{
+            check(home.ui.sheet!=null&&home.ui.sheet.isShowing(),"Hold timeout needs release");
+            check(home.ui.sheet.getWindow().getDecorView().isShown(),"Invisible held menu");
+            touch(MotionEvent.ACTION_CANCEL,finger[0],finger[1]);
+            check(home.ui.sheet==null&&!home.board.busy(),"Cancel left a menu");
+        });
+    }
+
+    private void checkLogo() {
+        Bitmap logo=Artwork.render(home.getDrawable(R.drawable.soul_mark),360);
+        check(logo!=null && Color.alpha(logo.getPixel(3,3))==0 &&
+              Color.alpha(logo.getPixel(356,356))==0,"Square or invisible launcher icon");
+        for(int y:new int[]{94,180,266}) {
+            int first=-1, last=-1, runs=0;
+            boolean prev=false;
+            for(int x=0;x<360;x++){
+                int pixel=logo.getPixel(x,y);
+                boolean white=Color.alpha(pixel)>225 && Color.red(pixel)>165;
+                if(white) {
+                    if(!prev)runs++;
+                    if(first<0)first=x;
+                    last=x;
+                }
+                prev=white;
+            }
+            check(runs==3&&first>=58&&first<=62&&Math.abs(359-last-first)<=2,"Wrong logo scale or gutter");
+        }
+        logo.recycle();
+    }
+
+    private void checkPageRemoval() {
+        List<Tile> saved = new ArrayList<>(home.items);
+        home.items.clear();
+        for(int i=0;i<3;i++) {
+            Tile t=new Tile("0|synthetic/.Activity"+i);
+            t.cell=new GridPlacement.Cell(i,i,1);
+            home.items.add(t);
+        }
+        home.page=2;
+        home.render(false);
+        check(home.pages==3 && home.board.layers.size()==3,"Page fixture");
+        home.items.remove(1);
+        home.render(false);
+        check(home.pages==2 && home.page==1 && home.board.strip.getChildCount()==2,"Empty middle page retained");
+        home.items.remove(0);
+        home.render(false);
+        check(home.pages==1&&home.page==0&&home.board.strip.getChildCount()==1&&home.dots.getChildCount()==0,
+                "Page or marker retained after removal");
+        home.items.add(new Tile("0|synthetic/.NewInstall"));
+        home.render(false);
+        check(home.pages==1 && home.board.offset()==0,"Install restored an empty page");
+        home.items.clear();
+        home.items.addAll(saved);
+        home.render(false);
+    }
+
     private void checkActions() {
         String before=WorkspaceCodec.encode(home.items);
         AppEntry probe=home.apps.values().stream().filter(e->e.pkg.equals(getContext().getPackageName()))
@@ -166,9 +232,13 @@ public final class HomeSmoke extends Instrumentation {
         Tile app=home.items.stream().filter(t->t.apps.contains(probe.id)).findFirst().get();
         check(app.page==0,"Probe expected on the first page");
         beginMove(app);
-        check(home.ui.sheet==null,"Menu displayed before release");
+        Dialog heldMenu=home.ui.sheet;
+        check(heldMenu!=null && heldMenu.isShowing(),"No menu during hold");
+        check((heldMenu.getWindow().getAttributes().flags & HomeUi.HOLD_FLAGS)==HomeUi.HOLD_FLAGS,
+                "Menu intercepted the pointer");
         touch(MotionEvent.ACTION_UP,home.grid.left(app)+home.grid.cw/2f,home.grid.top(app)+home.grid.ch/2f);
-        check(home.ui.sheet!=null,"Hold and release did not show a menu");
+        check(home.ui.sheet==heldMenu && (heldMenu.getWindow().getAttributes().flags & HomeUi.HOLD_FLAGS)==0,
+                "Menu was replaced or remained inert on release");
         View root=home.ui.sheet.getWindow().getDecorView();
         check(containsText(root,home.tr("معلومات التطبيق","App info")),"Missing info");
         check(containsText(root,home.tr("إلغاء التثبيت","Uninstall")),"Missing uninstall");
@@ -209,8 +279,9 @@ public final class HomeSmoke extends Instrumentation {
         float x=home.grid.left(target)+home.grid.width(target)*(home.rtl()?.12f:.88f);
         float y=home.grid.top(target)+home.grid.height(target)*.5f;
         beginMove(source);
-        check(home.board.input.dragging&&home.ghost.getVisibility()==View.GONE,"Menu allocated drag preview");
+        check(home.ui.sheet!=null && home.board.input.dragging&&home.ghost.getVisibility()==View.GONE,"Menu allocated drag preview");
         touch(MotionEvent.ACTION_MOVE,x,y);
+        check(home.ui.sheet==null && home.ghost.getVisibility()==View.VISIBLE,"Moving a held app did not replace the menu");
         home.board.input.over.run();
         check(home.items.get(0)==source&&baseline.equals(WorkspaceCodec.encode(home.items)),
                 "Preview changed stored coordinates");
@@ -474,6 +545,8 @@ public final class HomeSmoke extends Instrumentation {
                 home.ui.close();home.performSwipe(0,home.d(150),0);
             });
             ui(()->{check(home.ui.sheet.isShowing()&&!home.ui.settingsScreen,"Search missing or opened settings");home.ui.close();});
+            ui(this::checkLogo);
+            checkHoldTimeout();
             ui(this::checkActions);
             ui(this::checkFolderDwell);
             ui(()->exerciseMoves(prefs));
@@ -511,14 +584,21 @@ public final class HomeSmoke extends Instrumentation {
                 home.actions.completeAction(group);
                 check(group.group(),"Group creation");home.actions.folder(group);
             });
+            SystemClock.sleep(400);
             ui(()->{
                 checkFolder();
+                FolderDialog dialog=(FolderDialog)home.ui.sheet;
+                check(dialog.shade.getAlpha()>115 && dialog.card.getAlpha()==1f,"Folder was not dimmed or opened");
+                int fill=((android.graphics.drawable.GradientDrawable)dialog.card.getBackground()).getColor().getDefaultColor();
+                check(Color.alpha(fill)<48,"Opaque folder");
                 home.ui.sheet.onBackPressed();
             });
+            SystemClock.sleep(350);
             ui(()->{
                 check(home.ui.sheet==null,"Back did not dismiss the folder");
                 home.actions.folder(home.items.get(0));
             });
+            SystemClock.sleep(400);
             ui(()->{
                 checkFolder();
                 Dialog folder=home.ui.sheet;
@@ -531,8 +611,17 @@ public final class HomeSmoke extends Instrumentation {
                     tap.recycle();
                 }
             });
+            SystemClock.sleep(350);
             ui(()->{
                 check(home.ui.sheet==null,"Outside tap did not dismiss the folder");
+                home.grid.reduceMotion=true;
+                home.actions.folder(home.items.get(0));
+            });
+            ui(()->{
+                checkFolder();
+                home.ui.sheet.onBackPressed();
+                check(home.ui.sheet==null,"Reduced motion close was not immediate");
+                home.grid.reduceMotion=false;
                 split(home.items,home.items.get(0));
                 prefs.edit().putBoolean("dock",true).apply();seedDock(home.items);home.refreshGrid();
                 check(home.dockItems.size()==4,"Pin favorites");
@@ -595,9 +684,10 @@ public final class HomeSmoke extends Instrumentation {
                 check(valid.equals(prefs.getString("tiles",null)),"Did not repair corrupt state");
                 check(!home.apps.isEmpty(),"No launchable apps before cold discovery");
                 homeKey();
+                checkPageRemoval();
                 home.finish();
             });
-            result.putString("stream","SOUL_SMOKE_OK  App menu on release, search reveal, folder dwell, independent previews, cold restore, portrait, three swipes each way, interrupted swipes, painted icons, mirrored pages, headerless folder Back/outside, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, exact empty cells, cross-page release, reload, cancel, undo, reduced motion, drag lock, groups, dock, inline widget resize and removal, widget identity and snapshot recovery\n");
+            result.putString("stream","SOUL_SMOKE_OK  Empty page removal, painted 3x3 logo, hold before release, menu-to-drag, folder glass and transitions, search reveal, folder dwell, independent previews, cold restore, portrait, three swipes each way, interrupted swipes, painted icons, mirrored pages, headerless folder Back/outside, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, exact empty cells, cross-page release, reload, cancel, undo, reduced motion, drag lock, groups, dock, inline widget resize and removal, widget identity and snapshot recovery\n");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable ex){
             result.putString("stream","SOUL_SMOKE_FAILED  "+android.util.Log.getStackTraceString(ex));
