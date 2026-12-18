@@ -1,116 +1,187 @@
 package soul.home;
 
+import android.content.Context;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
-import android.util.LruCache;
 import android.widget.ImageView;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import soul.home.IconStore.Icon;
 
-/** One rendered icon per component and user. Each ImageView owns its drawable. */
+/** Keep the last good bitmap attached until a replacement is ready. */
 final class Artwork {
-    private static final class Icon {
-        final Bitmap pixels;
-        boolean refresh;
-
-        Icon(Bitmap pixels, boolean provisional) {
-            this.pixels = pixels;
-            refresh = provisional;
-        }
-    }
-
     private static final class Request {
         final ArrayList<WeakReference<ImageView>> targets = new ArrayList<>();
-        final boolean provisional;
+        final boolean personal;
+        AppEntry entry;
         volatile boolean cancelled;
 
-        Request(boolean provisional) {
-            this.provisional = provisional;
+        Request(AppEntry entry, boolean personal) {
+            this.entry = entry;
+            this.personal = personal;
         }
     }
 
     private final Handler ui;
+    private final PackageManager pm;
+    private final IconStore store;
+    private final int edge, configuration;
+    int restoredImages;
     private final ExecutorService worker = Executors.newFixedThreadPool(2);
     private final Map<String, Request> waiting = new HashMap<>();
-    private final LruCache<String, Icon> cache = new LruCache<String, Icon>(16 * 1024 * 1024) {
-        @Override protected int sizeOf(String key, Icon icon) {
-            return icon.pixels.getAllocationByteCount();
-        }
-    };
+    private final Set<String> verified = new HashSet<>(), changed = new HashSet<>();
 
-    Artwork(Handler ui) {
+    Artwork(Context context, Handler ui) {
         this.ui = ui;
+        pm = context.getApplicationContext().getPackageManager();
+        store = new IconStore(context);
+        Configuration c = context.getResources().getConfiguration();
+        edge = Math.min(192, Math.round(64 * context.getResources().getDisplayMetrics().density));
+        configuration = Objects.hash(edge, c.densityDpi, c.uiMode & Configuration.UI_MODE_NIGHT_MASK,
+                c.getLocales().toLanguageTags(), android.os.Build.FINGERPRINT);
     }
 
     void invalidate(String id) {
         Request request = waiting.remove(id);
         if (request != null) request.cancelled = true;
-        Icon icon = cache.get(id);
-        if (icon != null) icon.refresh = true;
+        verified.remove(id);
+        changed.add(id);
     }
 
     void remove(String id) {
         invalidate(id);
-        cache.remove(id);
+        store.remove(id);
     }
 
     void close() {
         for (Request request : waiting.values()) request.cancelled = true;
         waiting.clear();
-        cache.evictAll();
         worker.shutdownNow();
     }
 
+    // A String tag identifies a pending image. An Icon tag owns the exact pixels
+    // displayed by this view even after eviction from the shared LRU.
+    boolean awaitingFirstImage(ImageView view) {
+        Object tag = view.getTag();
+        return tag instanceof String && waiting.containsKey(tag);
+    }
+
     void load(ImageView view, AppEntry entry) {
-        PackageManager pm = view.getContext().getApplicationContext().getPackageManager();
         if (entry == null) {
             view.setTag(null);
             view.setImageDrawable(pm.getDefaultActivityIcon());
             return;
         }
         if (entry.pkg.equals(view.getContext().getPackageName())) {
-            // In-app items have no platform icon mask or overscan crop.
-            view.setTag(null);
-            view.setImageResource(R.drawable.soul_mark);
+            if (view.getTag() != this || view.getDrawable() == null)
+                view.setImageResource(R.drawable.soul_mark);
+            view.setTag(this);
             return;
         }
         String id = entry.id;
-        boolean same = id.equals(view.getTag()) && view.getDrawable() != null;
-        view.setTag(id);
-        Icon known = cache.get(id);
+        boolean personal = entry.user.equals(android.os.Process.myUserHandle());
+        Icon known = personal ? IconStore.memory.get(id) : null;
+        if (known != null && known.configuration != configuration) known = null;
+        if (known == null && view.getTag() instanceof Icon) {
+            Icon attached = (Icon) view.getTag();
+            if (attached.id.equals(id) && attached.configuration == configuration) known = attached;
+        }
         if (known != null) {
-            if (!same || !(view.getDrawable() instanceof BitmapDrawable)
-                    || ((BitmapDrawable) view.getDrawable()).getBitmap() != known.pixels)
-                view.setImageBitmap(known.pixels);
-            if (!known.refresh) return;
-        } else if (!same) view.setImageDrawable(pm.getDefaultActivityIcon());
+            bind(view, known);
+            if (!changed.contains(id) && (verified.contains(id) || entry.info == null)) return;
+        } else if (!id.equals(view.getTag())) {
+            view.setTag(id);
+            view.setImageDrawable(pm.getDefaultActivityIcon());
+        }
 
-        Request pending = waiting.get(id);
-        if (pending != null && (!pending.provisional || entry.info == null)) {
-            pending.targets.add(new WeakReference<>(view));
+        Request request = waiting.get(id);
+        if (request != null) {
+            // The package scan can finish while the first disk read is still running.
+            // Upgrade that request in place instead of cancelling the visible page.
+            if (entry.info != null) request.entry = entry;
+            request.targets.add(new WeakReference<>(view));
             return;
         }
-        Request request = new Request(entry.info == null);
-        if (pending != null) {
-            pending.cancelled = true;
-            request.targets.addAll(pending.targets);
+        Request next = new Request(entry, personal);
+        next.targets.add(new WeakReference<>(view));
+        waiting.put(id, next);
+        if (personal && known == null && !changed.contains(id)) {
+            IconStore.io.execute(() -> {
+                if (next.cancelled) return;
+                Icon saved = store.read(id, configuration, edge);
+                if (!next.cancelled) ui.post(() -> restored(id, next, saved));
+            });
+        } else resolve(next, known);
+    }
+
+    private void restored(String id, Request request, Icon saved) {
+        if (waiting.get(id) != request) return;
+        if (saved != null) {
+            restoredImages++;
+            show(request, saved);
+            // AppCatalog will rebind when the user's launcher activity is confirmed.
+            if (request.entry.info == null) {
+                waiting.remove(id);
+                return;
+            }
         }
-        request.targets.add(new WeakReference<>(view));
-        waiting.put(id, request);
-        int size = Math.min(192, Math.round(64 * view.getResources().getDisplayMetrics().density));
+        resolve(request, saved);
+    }
+
+    private void resolve(Request request, Icon prior) {
+        AppEntry entry = request.entry;
+        boolean force = changed.contains(entry.id);
         worker.execute(() -> {
             if (request.cancelled) return;
-            Bitmap pixels = read(pm, entry, size);
-            if (!request.cancelled) ui.post(() -> publish(id, request, pixels));
+            long updated = 0;
+            if (request.personal) try {
+                updated = pm.getPackageInfo(entry.pkg, 0).lastUpdateTime;
+            } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {}
+            boolean current = !force && prior != null && updated > 0 && updated == prior.updated;
+            Bitmap pixels = current ? prior.pixels : read(pm, entry, edge);
+            Icon icon = current ? prior : pixels == null ? null : new Icon(entry.id, configuration, updated, pixels);
+            if (!request.cancelled) ui.post(() -> {
+                if (waiting.get(entry.id) != request) return;
+                if (icon == null && entry.info == null && request.entry.info != null) {
+                    resolve(request, prior);
+                    return;
+                }
+                waiting.remove(entry.id);
+                if (icon == null) return;
+                verified.add(entry.id);
+                changed.remove(entry.id);
+                show(request, icon);
+                if (request.personal && !current) store.save(icon);
+            });
         });
+    }
+
+    private static void bind(ImageView view, Icon icon) {
+        if (view.getTag() == icon) return;
+        view.setImageBitmap(icon.pixels);
+        view.setTag(icon);
+    }
+
+    private void show(Request request, Icon icon) {
+        if (request.personal) IconStore.memory.put(icon.id, icon);
+        for (WeakReference<ImageView> ref : request.targets) {
+            ImageView view = ref.get();
+            if (view == null) continue;
+            Object tag = view.getTag();
+            if (icon.id.equals(tag) || (tag instanceof Icon && icon.id.equals(((Icon)tag).id)))
+                bind(view, icon);
+        }
     }
 
     private static Bitmap read(PackageManager pm, AppEntry entry, int size) {
@@ -148,22 +219,16 @@ final class Artwork {
         Bitmap pixels = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         image.setBounds(dx, dy, size - dx, size - dy);
         image.draw(new Canvas(pixels));
+        return hasPixels(pixels) ? pixels : null;
+    }
+
+    static boolean hasPixels(Bitmap pixels) {
+        int size = pixels.getWidth();
         int[] row = new int[size];
         for (int y = 0; y < size; y++) {
             pixels.getPixels(row, 0, size, 0, (y + size / 2) % size, size, 1);
-            for (int pixel : row) if ((pixel >>> 24) > 0) return pixels;
+            for (int pixel : row) if ((pixel >>> 24) > 0) return true;
         }
-        return null;
-    }
-
-    private void publish(String id, Request request, Bitmap pixels) {
-        if (waiting.get(id) != request) return;
-        waiting.remove(id);
-        if (pixels == null) return;
-        cache.put(id, new Icon(pixels, request.provisional));
-        for (WeakReference<ImageView> ref : request.targets) {
-            ImageView target = ref.get();
-            if (target != null && id.equals(target.getTag())) target.setImageBitmap(pixels);
-        }
+        return false;
     }
 }

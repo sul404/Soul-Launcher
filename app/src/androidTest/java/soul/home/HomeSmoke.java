@@ -406,10 +406,100 @@ public final class HomeSmoke extends Instrumentation {
         }
         return n;
     }
-    @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+    private boolean cold;
+    private final Map<ImageView, Object> firstImages = new IdentityHashMap<>();
+    private final AtomicReference<Throwable> drawError = new AtomicReference<>();
+    private int draws;
+    private int firstHits;
+
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        cold = args != null && "true".equals(args.getString("cold"));
+        start();
+    }
+
+    private void inspectImages(View v, boolean initial) {
+        if (v instanceof ImageView) {
+            ImageView image = (ImageView) v;
+            Object tag = image.getTag();
+            if (tag == home.artwork || tag == null) return; // Soul vector or a paused profile
+            check(tag instanceof IconStore.Icon, "Placeholder on draw " + draws + " for " + tag);
+            check(image.getWidth() > 0 && image.getHeight() > 0 && image.isShown(), "Unmeasured icon");
+            IconStore.Icon icon = (IconStore.Icon) tag;
+            check(image.getDrawable() instanceof android.graphics.drawable.BitmapDrawable
+                    && ((android.graphics.drawable.BitmapDrawable)image.getDrawable()).getBitmap() == icon.pixels,
+                    "Image does not contain its saved pixels");
+            if (initial) firstImages.put(image, tag);
+            else check(firstImages.get(image) == tag, "Unchanged icon replaced during refresh: " + icon.id);
+        } else if (v instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) v;
+            for (int n=0; n<group.getChildCount(); n++) inspectImages(group.getChildAt(n), initial);
+        }
+    }
+
+    @Override public void callActivityOnCreate(Activity activity, Bundle state) {
+        super.callActivityOnCreate(activity, state);
+        if (!cold || !(activity instanceof Home)) return;
+        home = (Home) activity;
+        home.root.getViewTreeObserver().addOnDrawListener(() -> {
+            if (drawError.get() != null || home.isFinishing()) return;
+            try {
+                draws++;
+                check(home.board.visiblePageReady() && home.board.offset() == 0, "Invalid page on draw " + draws);
+                if (draws == 1) firstHits = home.artwork.restoredImages;
+                for (Tile tile : home.items) if (home.here(tile) && !tile.widget())
+                    inspectImages(home.views.get(tile), draws == 1);
+                check(!firstImages.isEmpty(), "No actual icons on the first frame");
+                for (ImageView image : firstImages.keySet())
+                    check(image.isShown() && image.getTag() == firstImages.get(image), "An icon disappeared");
+            } catch (Throwable failure) {
+                drawError.compareAndSet(null, failure);
+            }
+        });
+    }
+
+    private void coldRestore(Bundle result) throws Exception {
+        check(IconStore.memory.size() == 0, "Expected a new process");
+        Intent open = new Intent(getTargetContext(), Home.class).setAction(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        home = (Home) startActivitySync(open);
+        for (int n=0; n<80; n++) {
+            waitForIdleSync();
+            if (draws > 0 && home.catalog.loaded) break;
+            SystemClock.sleep(100);
+        }
+        ui(() -> {
+            check(home.catalog.loaded, "Missing catalog after restore");
+            check(firstHits > 0, "No icons read from persistent cache before first draw");
+            checkPaintedPage(0);
+            IconStore.memory.evictAll(); // attached icons must survive a complete LRU eviction
+            home.render(false);
+        });
+        for (int n=0; n<6; n++) {
+            ui(() -> {
+                home.onNewIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+                home.board.invalidate();
+            });
+            SystemClock.sleep(65);
+        }
+        if (drawError.get() != null) throw new AssertionError(drawError.get());
+        ui(() -> {
+            check(draws > 1, "No redrawn frames observed");
+            checkHome();
+            checkPaintedPage(0);
+            home.finish();
+        });
+        result.putString("stream","SOUL_COLD_OK firstFrameDiskHits=" + firstHits
+                + " stableIcons=" + firstImages.size() + " draws=" + draws + "\n");
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try{
+            if (cold) {
+                coldRestore(result);
+                finish(Activity.RESULT_OK,result);
+                return;
+            }
             Context ctx=getTargetContext();
             SharedPreferences prefs=ctx.getSharedPreferences("soul.home.v2",Context.MODE_PRIVATE);
             prefs.edit().putBoolean("homePrompt",true).putInt("cols",6).putInt("rows",10).commit();
@@ -687,6 +777,7 @@ public final class HomeSmoke extends Instrumentation {
                 checkPageRemoval();
                 home.finish();
             });
+            IconStore.io.submit(() -> {}).get(10, java.util.concurrent.TimeUnit.SECONDS);
             result.putString("stream","SOUL_SMOKE_OK  Empty page removal, painted 3x3 logo, hold before release, menu-to-drag, folder glass and transitions, search reveal, folder dwell, independent previews, cold restore, portrait, three swipes each way, interrupted swipes, painted icons, mirrored pages, headerless folder Back/outside, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, exact empty cells, cross-page release, reload, cancel, undo, reduced motion, drag lock, groups, dock, inline widget resize and removal, widget identity and snapshot recovery\n");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable ex){

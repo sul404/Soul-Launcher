@@ -39,7 +39,7 @@ jobs:
           "$tools/aapt" dump badging Soul-Launcher.apk > badging.txt
           head -n 2 badging.txt
           grep -F "package: name='com.sul404.soul'" badging.txt
-          grep -F "versionCode='12' versionName='0.4.2'" badging.txt
+          grep -F "versionCode='13' versionName='0.4.3'" badging.txt
           if grep -F "android.permission.INTERNET" badging.txt; then exit 1; fi
           "$tools/aapt" dump xmltree Soul-Launcher.apk AndroidManifest.xml > manifest.txt
           grep -F 'android.intent.category.HOME' manifest.txt
@@ -58,7 +58,7 @@ jobs:
           set -eu
           tools="$ANDROID_HOME/build-tools/35.0.0"
           unsigned="app/build/outputs/apk/release/app-release-unsigned.apk"
-          file="Soul-Launcher-0.4.2.apk"
+          file="Soul-Launcher-0.4.3.apk"
           # Use the same temporary CI certificate as the instrumentation build.
           # No signing key is published. This is for sideload testing only.
           "$tools/zipalign" -f 4 "$unsigned" aligned-release.apk
@@ -67,15 +67,15 @@ jobs:
           "$tools/apksigner" verify --verbose --print-certs "$file"
           "$tools/zipalign" -c 4 "$file"
           "$tools/aapt" dump badging "$file" > release-badging.txt
-          grep -F "package: name='com.sul404.soul' versionCode='12' versionName='0.4.2'" release-badging.txt
+          grep -F "package: name='com.sul404.soul' versionCode='13' versionName='0.4.3'" release-badging.txt
           if grep -E 'application-debuggable|android.permission.INTERNET' release-badging.txt; then exit 1; fi
           sha256sum "$file" > "$file.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: Soul-Launcher-Release
           path: |
-            Soul-Launcher-0.4.2.apk
-            Soul-Launcher-0.4.2.apk.sha256
+            Soul-Launcher-0.4.3.apk
+            Soul-Launcher-0.4.3.apk.sha256
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
@@ -120,9 +120,12 @@ jobs:
           adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           timeout 90s adb shell am instrument -w com.sul404.soul.test/soul.home.HomeSmoke | tee smoke.txt
           grep -F SOUL_SMOKE_OK smoke.txt || { adb logcat -b crash -d | tail -100; exit 1; }
+          adb shell am force-stop com.sul404.soul
+          timeout 60s adb shell am instrument -w -e cold true com.sul404.soul.test/soul.home.HomeSmoke | tee cold.txt
+          grep -F SOUL_COLD_OK cold.txt || { adb logcat -b crash -d | tail -100; exit 1; }
           # Replace the instrumented target with the signed Release build, keeping
           # its saved workspace. Exercise real HOME and unlock on the release APK.
-          adb install -r Soul-Launcher-0.4.2.apk
+          adb install -r Soul-Launcher-0.4.3.apk
           adb shell pm path com.sul404.soul
           # This disposable AVD has no user data. Verify actual system HOME dispatch,
           # including cold launch without an in-memory catalog and repeated returns.
@@ -145,6 +148,7 @@ jobs:
           print("SOUL_HOME_OK", len(apps), "visible launch targets")
           PY
           done
+          python3 .github/test_home_frames.py
           adb shell input keyevent KEYCODE_SLEEP
           sleep 2
           adb shell input keyevent KEYCODE_WAKEUP

@@ -17,6 +17,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.UserManager;
+import android.os.SystemClock;
+import android.view.ViewTreeObserver;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
@@ -48,7 +50,7 @@ import static soul.home.Layout.swipe;
 public final class Home extends Activity {
     static final int BIND = 51, CONFIG = 52, USAGE = 53, DEFAULT = 54;
     final Handler handler = new Handler(Looper.getMainLooper());
-    final Artwork artwork = new Artwork(handler);
+    Artwork artwork;
     final ArrayList<Tile> items = new ArrayList<>();
     final ArrayList<Tile> dockItems = new ArrayList<>();
     final LinkedHashMap<String, AppEntry> apps = new LinkedHashMap<>();
@@ -96,6 +98,8 @@ public final class Home extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0);
+        artwork = new Artwork(this, handler);
         density = getResources().getDisplayMetrics().density;
         ar = Locale.getDefault().getLanguage().equals("ar");
         prefs = getSharedPreferences("soul.home.v2", MODE_PRIVATE);
@@ -125,7 +129,7 @@ public final class Home extends Activity {
         root.addView(commands, new FrameLayout.LayoutParams(-1, d(62), Gravity.BOTTOM));
         root.setOnApplyWindowInsetsListener((v, in) -> {
             if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets m = in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                android.graphics.Insets m = in.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
                 v.setPadding(m.left, m.top, m.right, m.bottom);
             }
             return in;
@@ -140,6 +144,7 @@ public final class Home extends Activity {
         });
         store.restore();
         store.restoreLocalApps();
+        if (!items.isEmpty()) prepareFirstFrame();
         setContentView(root);
         catalog.sortRequested = prefs.getBoolean("sortWhenReady", false);
         if (items.isEmpty()) {
@@ -182,6 +187,22 @@ public final class Home extends Activity {
                 if (!isFinishing() && widgets.pending < 0 && !wantsSettings(getIntent())) defaultHome(false);
             });
         }
+    }
+
+    // On restore, do not submit an empty page during the layout pass which
+    // attaches the tiles. Wait only for the visible icons, never the catalog.
+    // Slow storage or a broken package must not block launching indefinitely.
+    private void prepareFirstFrame() {
+        root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            long deadline;
+            @Override public boolean onPreDraw() {
+                long now = SystemClock.uptimeMillis();
+                if (deadline == 0) deadline = now + 400;
+                if (now < deadline && !board.visiblePageReady()) return false;
+                root.getViewTreeObserver().removeOnPreDrawListener(this);
+                return true;
+            }
+        });
     }
 
     void offerUsage() {
@@ -245,8 +266,10 @@ public final class Home extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        // Android can pause/resume a visible launcher just to redeliver HOME.
+        // Widget surfaces only need recovery after the host actually stopped.
+        if (returningFromBackground && !board.busy()) board.refreshWidgets();
         returningFromBackground = false;
-        if (!board.busy()) board.refreshWidgets();
         widgets.resumePending();
         if (active && !catalog.loading && (catalog.dirty || !catalog.loaded)) catalog.reload(false);
     }
@@ -288,12 +311,15 @@ public final class Home extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        setIntent(intent);
         boolean settingsRequested = wantsSettings(intent);
-        boolean homeAlreadyVisible = active && !returningFromBackground
-                && ui.sheet == null && !actions.selecting;
-        if (!settingsRequested && homeAlreadyVisible) return;
-
+        if (!settingsRequested && active && !returningFromBackground
+                && ui.sheet == null && !actions.selecting) {
+            // Keep the existing window, focus, page and any running swipe intact.
+            if (wantsSettings(getIntent())) setIntent(intent); // cancel a pending settings route
+            if (Build.VERSION.SDK_INT < 34) overridePendingTransition(0, 0);
+            return;
+        }
+        setIntent(intent);
         if (settingsRequested) {
             board.cancelDrag();
             board.widgetEditor.dismiss();

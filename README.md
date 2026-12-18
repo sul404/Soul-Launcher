@@ -1,6 +1,6 @@
-# Soul Launcher 0.4.2
+# Soul Launcher 0.4.3
 
-Soul is an Android home screen with automatic app discovery, a bottom-up grid, optional dock and widgets. The application ID is `com.sul404.soul`, the Android namespace is `soul.home` and the version code is **12**. The minimum Android API is 24.
+Soul is an Android home screen with automatic app discovery, a bottom-up grid, optional dock and widgets. The application ID is `com.sul404.soul`, the Android namespace is `soul.home` and the version code is **13**. The minimum Android API is 24.
 
 ## Using Soul
 
@@ -24,6 +24,8 @@ Soul is an Android home screen with automatic app discovery, a bottom-up grid, o
 
 The launcher reads existing `soul.home.v2` preferences. Optional layout fields store the folder name and position (page, logical column, row from the bottom). Empty pages are removed from saved and displayed page numbers while gaps inside a page stay in place. The dock cannot hold an empty page open. Older rows are placed automatically, filling gaps around widgets. A second snapshot in the same preferences file helps recover malformed layout data. This does not protect against clearing application data or uninstalling. Widget IDs and personal app labels remain local. Android backup is disabled.
 
+Personal icons are cached locally by component and user. A 16 MiB memory cache survives activity recreation. The private disk cache is pruned periodically against a 32 MiB budget. Work-profile icons stay out of both shared caches. After process death, the visible page and dock get priority. A restored window can defer its first draw for up to 400 ms if icons are still loading. The launcher checks package update times in the background and keeps existing pixels attached during refresh. Android can evict the disk cache. Clearing it does not affect the grid.
+
 The application requests no INTERNET permission. Search ranks exact names, prefixes, substrings and package names. With no local match, submitting a query opens an external browser. The optional accessibility service only opens system panels, with no window-content access or gesture injection.
 
 ## Project structure
@@ -31,7 +33,7 @@ The application requests no INTERNET permission. Search ranks exact names, prefi
 | Area | Main classes |
 | --- | --- |
 | Activity lifecycle, HOME dispatch and recovery | Home |
-| Profile-aware discovery, removal checks, cached icons and search | AppCatalog, AppEntry, RemovalGuard, Artwork, AppPicker |
+| Profile-aware discovery, removal checks, cached icons and search | AppCatalog, AppEntry, RemovalGuard, Artwork, IconStore, AppPicker |
 | Packing, coordinates and pointer lookup | Layout, GridPlacement, GridMetrics, CellIndex |
 | Page scrolling, gestures and reversible edits | Board, BoardInput, DragEdit, DropPlan, DropPreview |
 | Icons, folders and multi-selection | TileRenderer, TileActions, AppActions, FolderDialog |
@@ -53,4 +55,4 @@ Keep the same signing key to update an existing installation in place. Keep keys
 
 **Publish-Soul.cmd** is optional. It checks the original upstream revision, stages the project files in a temporary Git checkout and asks before pushing to the public main branch. It stops if main has changed. Use a fresh extraction and review the staged changes before confirming. Local builds do not require publishing.
 
-The [Android workflow](https://github.com/sul404/Soul-Launcher/actions/workflows/android.yml) includes unit tests, lint, APK and certificate checks, and an Android 15 emulator job. Check the final job status even when an APK artifact exists. The instrumentation uses synthetic layout data, a test-only menu probe and a test widget host. The UI test opens the system details and uninstall dialogs for that probe and cancels removal. Run it only on a disposable emulator. A real provider should also be checked for binding, resizing, pressing Done, locking and unlocking, and returning through Home.
+The [Android workflow](https://github.com/sul404/Soul-Launcher/actions/workflows/android.yml) includes unit tests, lint, APK and certificate checks, and an Android 15 emulator job. Check the final job status even when an APK artifact exists. The instrumentation uses synthetic layout data, a test-only menu probe and a test widget host. A second instrumentation process checks the first drawn page, disk reads, memory eviction and repeated HOME delivery. The release test compares sampled screen pixels inside app tiles during system HOME presses. The UI test opens the system details and uninstall dialogs for that probe and cancels removal. Run it only on a disposable emulator. A real provider should also be checked for binding, resizing, pressing Done, locking and unlocking, and returning through Home.

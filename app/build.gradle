@@ -2,7 +2,7 @@ plugins {
     id 'com.android.application'
 }
 def packageNameOverride = providers.gradleProperty("soulAppId").orElse("com.sul404.soul").get()
-def codeOverride = providers.gradleProperty("soulVersionCode").orElse("12").get().toInteger()
+def codeOverride = providers.gradleProperty("soulVersionCode").orElse("13").get().toInteger()
 def ciDebugKeystore = providers.environmentVariable("SOUL_CI_DEBUG_KEYSTORE")
 android {
     namespace "soul.home"
@@ -19,7 +19,7 @@ android {
         minSdk 24
         targetSdk 35
         versionCode codeOverride
-        versionName "0.4.2"
+        versionName "0.4.3"
         testInstrumentationRunner "soul.home.HomeSmoke"
     }
     compileOptions {

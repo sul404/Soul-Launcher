@@ -187,10 +187,36 @@ final class Board extends FrameLayout {
         cancelPageAnimation();
         syncPages();
         layoutRail();
-        for (Tile t : home.items)
+        // Queue the current page and dock before loading any off-screen icons.
+        boolean first = home.views.isEmpty();
+        if (first) for (Tile t : home.items) if (home.here(t))
+            placeTile(t.page == DOCK ? this : layers.get(t.page), t, animate, refreshContent);
+        for (Tile t : home.items) if (!first || !home.here(t))
             placeTile(t.page == DOCK ? this : layers.get(t.page), t, animate, refreshContent);
         selectPage(home.page);
         alignPage();
+    }
+
+    boolean visiblePageReady() {
+        if (getWidth() < 1 || getHeight() < 1 || layers.size() <= home.page) return false;
+        FrameLayout page = layers.get(home.page);
+        if (page.getWidth() != getWidth() || page.getLeft() != strip.getScrollX()) return false;
+        for (Tile tile : home.items) {
+            if (!home.here(tile) || tile.widget()) continue;
+            View view = home.views.get(tile);
+            if (view == null || !view.isLaidOut() || waitingForImage(view)) return false;
+        }
+        return true;
+    }
+
+    private boolean waitingForImage(View view) {
+        if (view instanceof ImageView) return home.artwork.awaitingFirstImage((ImageView) view);
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++)
+                if (waitingForImage(group.getChildAt(i))) return true;
+        }
+        return false;
     }
 
     View makeTile(Tile t, int w, int h) {
