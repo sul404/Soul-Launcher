@@ -249,6 +249,83 @@ public final class HomeSmoke extends Instrumentation {
         });
     }
 
+    private void exerciseLaunchChanges(SharedPreferences prefs) {
+        AppEntry real = home.apps.values().stream().filter(e -> e.pkg.equals(getContext().getPackageName()))
+                .findFirst().orElseThrow(() -> new AssertionError("Alias app missing"));
+        long serial = Long.parseLong(real.id.substring(0,real.id.indexOf('|')));
+        AppEntry disabled = new AppEntry(null, serial,
+                new ComponentName(real.pkg, "soul.home.ProbeAlternate"), real.user, "Previous label");
+        AppEntry resolved = home.catalog.resolver.resolve(disabled,Collections.singleton(disabled.id));
+        check(resolved != null && real.id.equals(resolved.id),"Failed to resolve disabled icon before a scan");
+        ui(() -> {
+            Tile app = home.items.stream().filter(t -> t.apps.contains(real.id)).findFirst().get();
+            View view = home.views.get(app);
+            int x=app.x, y=app.y;
+            String oldLayout = prefs.getString("savedLayout",null), undo = prefs.getString("tilesUndo",null);
+            AppCatalog.Scan result = new AppCatalog.Scan();
+            result.found.putAll(home.apps);
+            result.removed.add(disabled.id);
+            home.apps.remove(real.id);
+            home.apps.put(disabled.id,disabled);
+            app.apps.set(0,disabled.id);
+            String snapshot=WorkspaceCodec.encode(home.items);
+            prefs.edit().putString("direction"+UP,disabled.id).putString("alias:"+disabled.id,"رسائل")
+                    .putBoolean("favorite:"+disabled.id,true).putString("tilesUndo",snapshot)
+                    .putString("savedLayout",snapshot).apply();
+            home.catalog.finishScan(home.catalog.epoch,result,Collections.singleton(real.pkg),false);
+            check(app.apps.get(0).equals(real.id) && home.views.get(app)==view && app.x==x && app.y==y,
+                    "Replacing alias changed slot or view");
+            check(!home.apps.containsKey(disabled.id)&&home.apps.containsKey(real.id),"Old alias retained");
+            check(real.id.equals(prefs.getString("direction"+UP,"")) && prefs.getBoolean("favorite:"+real.id,false)
+                    && "رسائل".equals(prefs.getString("alias:"+real.id,"")),"Shortcut, favorite or alias lost");
+            for(String key:new String[]{"tiles","savedLayout","tilesUndo"}) {
+                Set<String> stored=WorkspaceCodec.inventory(WorkspaceCodec.decode(prefs.getString(key,null)));
+                check(stored.contains(real.id)&&!stored.contains(disabled.id),"Saved alias in "+key);
+            }
+            AppCatalog.Scan label=new AppCatalog.Scan();
+            label.found.putAll(home.apps);
+            label.found.put(real.id,new AppEntry(real.info,serial,real.component,real.user,"New name"));
+            home.catalog.finishScan(home.catalog.epoch,label,Collections.emptySet(),false);
+            check("New name".contentEquals(view.getContentDescription()) && home.apps.get(real.id).search.equals("new name"),
+                    "In-place name change did not rebind label or search");
+            label.found.put(real.id,real);
+            home.catalog.finishScan(home.catalog.epoch,label,Collections.emptySet(),false);
+            prefs.edit().remove("direction"+UP).remove("favorite:"+real.id).remove("alias:"+real.id)
+                    .putString("savedLayout",oldLayout).putString("tilesUndo",undo).apply();
+        });
+    }
+
+    private void exerciseSingleHome() {
+        ui(() -> {
+            Board b = home.board;
+            FrameLayout page = b.layers.get(0);
+            b.strip.scrollTo(b.getWidth()*home.pages,0);
+            check(b.offset()!=0,"Missing offset fixture");
+            home.onNewIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+            checkPaintedPage(0);
+            check(b.layers.get(0)==page,"A changed offset rebuilt the active page");
+            b.strip.removeView(page);
+            page.setAlpha(0);
+            home.onNewIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+            check(page.getParent()==b.strip && page.getAlpha()==1f,"One HOME left the page detached");
+        });
+        ui(() -> {
+            checkPaintedPage(0);
+            Board b=home.board;
+            b.jumpTo(1);
+            FrameLayout layer=b.layers.get(1);
+            View child=layer.getChildAt(0);
+            layer.removeView(child);
+            b.strip.scrollTo(0,0);
+            home.onNewIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+            check(home.page==1 && child.getParent()==layer && b.offset()==0,"Single HOME lost the selected page");
+        });
+        ui(() -> {
+            checkPaintedPage(1);
+            homeKey();
+        });
+    }
+
     private void checkFolder(){
         Dialog folder=home.ui.sheet;
         check(folder!=null && folder.isShowing(),"Missing folder");
@@ -631,6 +708,7 @@ public final class HomeSmoke extends Instrumentation {
                 if(home.catalog.loaded&&home.board.getWidth()>0)break;
                 SystemClock.sleep(150);
             }
+            exerciseLaunchChanges(prefs);
             ui(()->{
                 check(home.catalog.loaded&&!home.apps.isEmpty(),"Launchable apps missing");
                 check(home.grid.cols==6&&home.grid.rows==10&&!home.grid.labels,"Grid / labels");
@@ -652,6 +730,7 @@ public final class HomeSmoke extends Instrumentation {
             });
             exercisePager(prefs);
             exerciseOptions(prefs);
+            exerciseSingleHome();
             ui(()->{
                 check(home.pages>=2,"Overflow pages");
                 swipeLeft();
@@ -900,7 +979,7 @@ public final class HomeSmoke extends Instrumentation {
                 home.finish();
             });
             IconStore.io.submit(() -> {}).get(10, java.util.concurrent.TimeUnit.SECONDS);
-            result.putString("stream","SOUL_SMOKE_OK  Motion speeds, preview, alias, pinned search, offline search, double tap, widget cancellation, page memory, grayscale, empty page removal, painted 3x3 logo, hold before release, menu-to-drag, folder glass and transitions, search reveal, folder dwell, independent previews, cold restore, portrait, three swipes each way, interrupted swipes, painted icons, mirrored pages, headerless folder Back/outside, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, exact empty cells, cross-page release, reload, cancel, undo, reduced motion, drag lock, groups, dock, inline widget resize and removal, widget identity and snapshot recovery\n");
+            result.putString("stream","SOUL_SMOKE_OK  Disabled alias fallback, gesture and snapshot migration, rename, single HOME viewport recovery, motion speeds, preview, alias, pinned search, offline search, double tap, widget cancellation, page memory, grayscale, empty page removal, painted 3x3 logo, hold before release, menu-to-drag, folder glass and transitions, search reveal, folder dwell, independent previews, cold restore, portrait, three swipes each way, interrupted swipes, painted icons, mirrored pages, headerless folder Back/outside, idempotent HOME, settings entry, interrupted swipe, page repair, scan guards, full-screen settings, gesture guards, RTL/LTR, search, fixed app cells, quick drop, exact empty cells, cross-page release, reload, cancel, undo, reduced motion, drag lock, groups, dock, inline widget resize and removal, widget identity and snapshot recovery\n");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable ex){
             result.putString("stream","SOUL_SMOKE_FAILED  "+android.util.Log.getStackTraceString(ex));

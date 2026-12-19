@@ -1,6 +1,7 @@
 """Exercise actual Android dialogs on a disposable AVD. Never accept a removal."""
 import re
 import subprocess
+import struct
 import time
 import xml.etree.ElementTree as ET
 
@@ -38,9 +39,9 @@ def includes(nodes, label):
                for n in nodes)
 
 
-def locate(label, nodes):
+def locate(label, nodes, package=APP):
     for node in nodes:
-        if node.get("package") == APP and label in (node.get("content-desc"), node.get("text")):
+        if node.get("package") == package and label in (node.get("content-desc"), node.get("text")):
             x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
             assert x2 > x1 and y2 > y1
             return (x1+x2)//2, (y1+y2)//2
@@ -70,3 +71,48 @@ for action in ("App info", "Uninstall"):
     adb("input", "keyevent", "BACK")
     assert "package:" in adb("pm", "path", PROBE)
     print("SOUL_MENU_OK", action, "dismissed, test APK remains installed")
+
+
+def pixels(x, y):
+    data = subprocess.check_output(["adb", "exec-out", "screencap"], timeout=12)
+    w, h, fmt = struct.unpack_from("<III", data)
+    header = len(data) - w*h*4
+    assert 12 <= header <= 64 and fmt in (1, 2, 5)
+    return b"".join(data[header+4*(w*row+x-40):header+4*(w*row+x+40)] for row in range(y-40, y+40))
+
+
+def check_single_home(wanted, stale):
+    # Never press HOME again to make the assertion pass.
+    adb("input", "keyevent", "HOME")
+    nodes = tree(lambda n: includes(n, wanted) and not includes(n, stale))
+    loc = locate(wanted, nodes)
+    assert sum(n.get("package") == APP and n.get("content-desc") == wanted for n in nodes) == 1
+    return loc
+
+
+def launch_probe(place, label):
+    adb("input", "tap", *place)
+    nodes = tree(lambda collection: any(n.get("package") == PROBE and n.get("text") == label for n in collection))
+    return locate(label, nodes, PROBE)
+
+
+initial = check_single_home("SoulMenuProbe", "SoulRenamedProbe")
+old_pixels = pixels(*initial)
+for cold, name, new_name, opened in (
+        (False, "SoulMenuProbe", "SoulRenamedProbe", "Opened original"),
+        (True, "SoulRenamedProbe", "SoulMenuProbe", "Opened alternate")):
+    button = launch_probe(initial, opened)
+    if cold:
+        adb("am", "force-stop", APP)
+    adb("input", "tap", *button)
+    tree(lambda nodes: any(n.get("package") == PROBE and n.get("text") == "Switched" for n in nodes))
+    new = check_single_home(new_name, name)
+    assert new == initial, (new, initial)
+    changed = sum(abs(a-b) > 22 for a, b in zip(old_pixels, pixels(*new)))
+    assert changed > 100, ("Same artwork after icon switch", changed)
+    old_pixels = pixels(*new)
+    print("SOUL_ALIAS_OK", "cold" if cold else "warm", name, "->", new_name,
+          "unchanged cell", new, "changed color samples", changed, flush=True)
+launch_probe(initial, "Opened original")
+assert check_single_home("SoulMenuProbe", "SoulRenamedProbe") == initial
+print("SOUL_ALIAS_LAUNCH_OK both components reopened with a single tap")

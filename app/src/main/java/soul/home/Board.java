@@ -197,14 +197,73 @@ final class Board extends FrameLayout {
         alignPage();
     }
 
+    // Page number is the source of truth. A stopped window may be reattached
+    // without a size change, so a layout-change listener alone is insufficient.
+    // Return true only if a new layout pass is needed before publishing a frame.
+    boolean restoreViewport() {
+        if (busy() || home.actions.selecting || getWidth() <= 0 || getHeight() <= 0
+                || home.items.isEmpty()) return false;
+        boolean rebuild = home.grid.cw <= 0 || home.grid.ch <= 0
+                || home.page < 0 || home.page >= home.pages || layers.size() != home.pages;
+        if (strip.getParent() == null) {
+            addView(strip, 0, new LayoutParams(-1,-1));
+            rebuild = true;
+        }
+        FrameLayout page = rebuild ? null : layers.get(home.page);
+        if (page == null || page.getParent() != strip) rebuild = true;
+        if (!rebuild) {
+            boolean occupied = false;
+            for (Tile tile : home.items) {
+                if (!home.here(tile)) continue;
+                occupied = true;
+                View view = home.views.get(tile);
+                if (view == null || view.getParent() != (tile.page == DOCK ? this : page)) {
+                    rebuild = true;
+                    break;
+                }
+                if (view.getVisibility() != VISIBLE || view.getAlpha() == 0f) resetTile(view);
+                if (!tile.widget() && missingImage(view)) refreshTile(tile);
+            }
+            if (!occupied) rebuild = true;
+        }
+        if (rebuild) {
+            home.grid.dimensions();
+            home.reflow(false, false);
+            page = layers.get(home.page);
+        }
+        if (strip.getVisibility() != VISIBLE || strip.getAlpha() != 1f) resetTile(strip);
+        if (page.getVisibility() != VISIBLE || page.getAlpha() != 1f
+                || page.getTranslationX() != 0 || page.getTranslationY() != 0) resetTile(page);
+        int expected = origin(home.page);
+        if (strip.getScrollX() != expected || strip.getScrollY() != 0) strip.scrollTo(expected, 0);
+        if (!page.isLayoutRequested() && (page.getLeft() != expected || page.getWidth() != getWidth()
+                || page.getHeight() != getHeight())) {
+            page.setLayoutParams(home.at(getWidth(), -1, expected, 0));
+        }
+        return rebuild || page.isLayoutRequested();
+    }
+
+    private boolean missingImage(View view) {
+        if (view instanceof ImageView) return ((ImageView)view).getDrawable() == null;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            if (group.getChildCount() == 0) return true;
+            for (int i=0;i<group.getChildCount();i++) if (missingImage(group.getChildAt(i))) return true;
+        }
+        return false;
+    }
+
     boolean visiblePageReady() {
         if (getWidth() < 1 || getHeight() < 1 || layers.size() <= home.page) return false;
         FrameLayout page = layers.get(home.page);
-        if (page.getWidth() != getWidth() || page.getLeft() != strip.getScrollX()) return false;
+        if (page.getParent() != strip || strip.getParent() != this || page.getWidth() != getWidth()
+                || page.getLeft() != strip.getScrollX() || offset() != 0 || strip.getScrollY() != 0) return false;
         for (Tile tile : home.items) {
             if (!home.here(tile) || tile.widget()) continue;
             View view = home.views.get(tile);
-            if (view == null || !view.isLaidOut() || waitingForImage(view)) return false;
+            if (view == null || view.getParent() != (tile.page == DOCK ? this : page)
+                    || !view.isLaidOut() || view.getWidth() < 1 || view.getHeight() < 1
+                    || !view.isShown() || view.getAlpha() <= 0 || waitingForImage(view)) return false;
         }
         return true;
     }

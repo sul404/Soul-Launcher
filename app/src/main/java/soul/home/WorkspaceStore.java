@@ -61,6 +61,34 @@ final class WorkspaceStore {
         }
     }
 
+    // Catalog identity changes are not user edits. Rewrite all references in
+    // one preferences transaction without expiring a compatible Undo.
+    boolean migrate(java.util.Map<String,String> moves) {
+        if (!LaunchIds.migrate(home.items, moves)) return false;
+        SharedPreferences.Editor change = home.prefs.edit();
+        for (String key : new String[]{BACKUP, UNDO, "savedLayout"}) {
+            String raw = home.prefs.getString(key, null);
+            if (raw != null) change.putString(key, LaunchIds.migrateSnapshot(raw, moves));
+        }
+        for (int action : new int[]{Layout.LEFT, Layout.RIGHT, Layout.UP}) {
+            String key = "direction" + action;
+            String next = moves.get(home.prefs.getString(key, ""));
+            if (next != null) change.putString(key, next);
+        }
+        for (java.util.Map.Entry<String,String> replacement : moves.entrySet()) {
+            String old = replacement.getKey(), next = replacement.getValue();
+            if (home.prefs.contains("favorite:" + old))
+                change.putBoolean("favorite:" + next, home.prefs.getBoolean("favorite:" + old, false));
+            if (home.prefs.contains("alias:" + old))
+                change.putString("alias:" + next, home.prefs.getString("alias:" + old, ""));
+            change.remove("favorite:" + old).remove("alias:" + old);
+        }
+        lastSnapshot = WorkspaceCodec.encode(home.items);
+        lastInventory = WorkspaceCodec.inventory(home.items);
+        change.putString(CURRENT, lastSnapshot).apply();
+        return true;
+    }
+
     void checkpoint() {
         String saved = WorkspaceCodec.capture(home.items, home.grid.rows);
         if (saved == null || home.items.isEmpty()) {

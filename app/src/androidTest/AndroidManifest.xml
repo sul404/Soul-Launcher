@@ -1,10 +1,20 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:label="SoulMenuProbe">
-        <activity android:name="soul.home.MenuProbe" android:label="SoulMenuProbe" android:exported="true">
+        <activity android:name="soul.home.MenuProbe" android:exported="true"/>
+        <activity-alias android:name="soul.home.ProbeOriginal" android:targetActivity="soul.home.MenuProbe"
+            android:label="SoulMenuProbe" android:icon="@android:drawable/ic_menu_camera" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias android:name="soul.home.ProbeAlternate" android:targetActivity="soul.home.MenuProbe"
+            android:label="SoulRenamedProbe" android:icon="@android:drawable/ic_menu_compass"
+            android:enabled="false" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

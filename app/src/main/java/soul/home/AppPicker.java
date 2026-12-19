@@ -48,12 +48,17 @@ final class AppPicker {
         boolean keyboard = !search || home.prefs.getBoolean("autoKeyboard", true);
         HashMap<String,String> aliases = new HashMap<>();
         HashSet<String> pinned = new HashSet<>();
-        if (search) for (java.util.Map.Entry<String,?> pref : home.prefs.getAll().entrySet()) {
-            String key = pref.getKey();
-            if (key.startsWith("favorite:") && Boolean.TRUE.equals(pref.getValue())) pinned.add(key.substring(9));
-            if (key.startsWith("alias:") && pref.getValue() instanceof String)
-                aliases.put(key.substring(6), normalize((String)pref.getValue()));
-        }
+        Runnable preferences = () -> {
+            aliases.clear();
+            pinned.clear();
+            if (search) for (java.util.Map.Entry<String,?> pref : home.prefs.getAll().entrySet()) {
+                String key = pref.getKey();
+                if (key.startsWith("favorite:") && Boolean.TRUE.equals(pref.getValue())) pinned.add(key.substring(9));
+                if (key.startsWith("alias:") && pref.getValue() instanceof String)
+                    aliases.put(key.substring(6), normalize((String)pref.getValue()));
+            }
+        };
+        preferences.run();
         LinearLayout body = search ? home.ui.sheet(home.tr("بحث", "Search"), .76f, null) : home.ui.settingsPage(SettingsUi.Page.GESTURES, home.settings.direction(action), home.settings::gestures);
         ScrollView scroll = (ScrollView) body.getParent();
         LinearLayout pane = (LinearLayout) scroll.getParent();
@@ -174,7 +179,10 @@ final class AppPicker {
             if ((ev == null || ev.getAction() == KeyEvent.ACTION_DOWN) && !field.getText().toString().trim().isEmpty()) choose.accept(0);
             return true;
         });
-        home.ui.refreshResults = update;
+        home.ui.refreshResults = () -> {
+            preferences.run();
+            update.run();
+        };
         update.run();
         if (!keyboard) {
             list.setFocusableInTouchMode(true);

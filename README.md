@@ -1,6 +1,6 @@
-# Soul Launcher 0.5.0
+# Soul Launcher 0.5.1
 
-Soul is an Android home screen with automatic app discovery, a bottom-up grid, optional dock and widgets. The application ID is `com.sul404.soul`, the Android namespace is `soul.home` and the version code is **14**. The minimum Android API is 24.
+Soul is an Android home screen with automatic app discovery, a bottom-up grid, optional dock and widgets. The application ID is `com.sul404.soul`, the Android namespace is `soul.home` and the version code is **15**. The minimum Android API is 24.
 
 ## Using Soul
 
@@ -12,6 +12,12 @@ Soul is an Android home screen with automatic app discovery, a bottom-up grid, o
 - Swipe horizontally to turn pages. The pages share a single scrolling container and keep their icon views when you move away. Direction can be reversed. At the boundary, a swipe only launches an assigned shortcut. Swipe up also requires an assignment. Choose **Gestures** to assign or clear an app. Down can do nothing, search, open notifications or quick settings, or split the two panels by starting side. A swipe never opens shortcut setup.
 - On the main settings screen, undo the last compatible arrangement change. Undo expires if the set of apps or widget IDs changes. Removing a widget releases its ID and is not undoable.
 - Wallpaper and six color themes are available. The palette and Lucide icons come from [Soul Keyboard](https://github.com/sul404/Soul-Keyboard/tree/soul-keyboard-0.39). The icon license is under `app/src/main/assets/licenses`.
+
+## Component and Home recovery in 0.5.1
+
+Soul keeps profile and package identity separate from the name users see. If a launcher component is replaced, the existing tile, folder membership, dock, gesture targets, search aliases, favorites and saved positions move to the new component. Multiple launcher activities in one package require an unambiguous match. A failed launch rechecks the current launcher activities for the same package and profile before retrying. The launcher never searches other profiles or opens an unrelated app by its label.
+
+A returning desktop reconciles its selected page with the scroll offset and attached views before drawing, including returns without a resize. A live swipe keeps control of the viewport. The Android 15 workflow checks one HOME press per return, and uses an isolated test APK that changes both its launcher label and icon while Soul is running and after process death.
 
 ## Optional controls in 0.5.0
 
@@ -45,7 +51,7 @@ The application requests no INTERNET permission. Search ranks exact names, prefi
 | Area | Main classes |
 | --- | --- |
 | Activity lifecycle, HOME dispatch and recovery | Home |
-| Profile-aware discovery, removal checks, cached icons and search | AppCatalog, AppEntry, RemovalGuard, Artwork, IconStore, AppPicker, QuickActions |
+| Profile-aware discovery, removal checks, cached icons and search | AppCatalog, AppEntry, LaunchIds, LaunchResolver, RemovalGuard, Artwork, IconStore, AppPicker, QuickActions |
 | Packing, coordinates and pointer lookup | Layout, GridPlacement, GridMetrics, CellIndex |
 | Page scrolling, gestures and reversible edits | Board, BoardInput, DragEdit, DropPlan, DropPreview |
 | Icons, folders and multi-selection | TileRenderer, TileActions, AppActions, FolderDialog |

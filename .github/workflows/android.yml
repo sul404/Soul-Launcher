@@ -39,7 +39,7 @@ jobs:
           "$tools/aapt" dump badging Soul-Launcher.apk > badging.txt
           head -n 2 badging.txt
           grep -F "package: name='com.sul404.soul'" badging.txt
-          grep -F "versionCode='14' versionName='0.5.0'" badging.txt
+          grep -F "versionCode='15' versionName='0.5.1'" badging.txt
           if grep -F "android.permission.INTERNET" badging.txt; then exit 1; fi
           "$tools/aapt" dump xmltree Soul-Launcher.apk AndroidManifest.xml > manifest.txt
           grep -F 'android.intent.category.HOME' manifest.txt
@@ -58,7 +58,7 @@ jobs:
           set -eu
           tools="$ANDROID_HOME/build-tools/35.0.0"
           unsigned="app/build/outputs/apk/release/app-release-unsigned.apk"
-          file="Soul-Launcher-0.5.0.apk"
+          file="Soul-Launcher-0.5.1.apk"
           # Use the same temporary CI certificate as the instrumentation build.
           # No signing key is published. This is for sideload testing only.
           "$tools/zipalign" -f 4 "$unsigned" aligned-release.apk
@@ -67,15 +67,15 @@ jobs:
           "$tools/apksigner" verify --verbose --print-certs "$file"
           "$tools/zipalign" -c 4 "$file"
           "$tools/aapt" dump badging "$file" > release-badging.txt
-          grep -F "package: name='com.sul404.soul' versionCode='14' versionName='0.5.0'" release-badging.txt
+          grep -F "package: name='com.sul404.soul' versionCode='15' versionName='0.5.1'" release-badging.txt
           if grep -E 'application-debuggable|android.permission.INTERNET' release-badging.txt; then exit 1; fi
           sha256sum "$file" > "$file.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: Soul-Launcher-Release
           path: |
-            Soul-Launcher-0.5.0.apk
-            Soul-Launcher-0.5.0.apk.sha256
+            Soul-Launcher-0.5.1.apk
+            Soul-Launcher-0.5.1.apk.sha256
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
@@ -118,7 +118,7 @@ jobs:
           adb shell input keyevent 82
           adb install -t Soul-Launcher.apk
           adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          timeout 90s adb shell am instrument -w com.sul404.soul.test/soul.home.HomeSmoke | tee smoke.txt
+          timeout 120s adb shell am instrument -w com.sul404.soul.test/soul.home.HomeSmoke | tee smoke.txt
           grep -F SOUL_SMOKE_OK smoke.txt || { adb logcat -b crash -d | tail -100; exit 1; }
           mkdir -p screens
           for panel in home-settings motion details settings-ar; do
@@ -129,7 +129,7 @@ jobs:
           grep -F SOUL_COLD_OK cold.txt || { adb logcat -b crash -d | tail -100; exit 1; }
           # Replace the instrumented target with the signed Release build, keeping
           # its saved workspace. Exercise real HOME and unlock on the release APK.
-          adb install -r Soul-Launcher-0.5.0.apk
+          adb install -r Soul-Launcher-0.5.1.apk
           adb shell pm path com.sul404.soul
           # This disposable AVD has no user data. Verify actual system HOME dispatch,
           # including cold launch without an in-memory catalog and repeated returns.
@@ -138,7 +138,7 @@ jobs:
           adb shell am start -W -n com.sul404.soul/soul.home.Home -a android.intent.action.MAIN -c android.intent.category.HOME
           for attempt in 1 2 3; do
             adb shell am start -W -a android.settings.SETTINGS >/dev/null
-            adb shell input keyevent HOME
+            adb shell rm -f /sdcard/home.xml
             adb shell input keyevent HOME
             adb shell uiautomator dump /sdcard/home.xml
             adb pull /sdcard/home.xml home.xml
@@ -149,7 +149,7 @@ jobs:
                   and n.get("class") == "android.widget.LinearLayout" and n.get("clickable") == "true"
                   and n.get("content-desc") and n.get("bounds") != "[0,0][0,0]"]
           assert apps, [(n.get("package"), n.get("class")) for n in nodes[:12]]
-          print("SOUL_HOME_OK", len(apps), "visible launch targets")
+          print("SOUL_SINGLE_HOME_OK", len(apps), "targets after one press")
           PY
           done
           python3 .github/test_home_frames.py

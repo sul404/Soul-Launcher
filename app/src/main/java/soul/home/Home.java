@@ -147,7 +147,7 @@ public final class Home extends Activity {
         });
         store.restore();
         store.restoreLocalApps();
-        if (!items.isEmpty()) prepareFirstFrame();
+        if (!items.isEmpty()) prepareFrame(true);
         setContentView(root);
         catalog.sortRequested = prefs.getBoolean("sortWhenReady", false);
         if (items.isEmpty()) {
@@ -194,20 +194,46 @@ public final class Home extends Activity {
         }
     }
 
-    // On restore, do not submit an empty page during the layout pass which
-    // attaches the tiles. Wait only for the visible icons, never the catalog.
-    // Slow storage or a broken package must not block launching indefinitely.
-    private void prepareFirstFrame() {
+    private boolean framePending;
+
+    // Reconcile the selected page with the actual strip after Android restores
+    // window focus and layout. Never reset an active swipe or poll every frame.
+    private void prepareFrame(boolean cold) {
+        if (framePending || isFinishing() || isDestroyed()) return;
+        framePending = true;
         root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
             long deadline;
+            boolean checked;
             @Override public boolean onPreDraw() {
-                long now = SystemClock.uptimeMillis();
-                if (deadline == 0) deadline = now + 400;
-                if (now < deadline && !board.visiblePageReady()) return false;
+                if (active && !board.busy()) {
+                    if (!checked) {
+                        checked = true;
+                        if (board.restoreViewport()) return false;
+                    }
+                    if (cold) {
+                        long now = SystemClock.uptimeMillis();
+                        if (deadline == 0) deadline = now + 400;
+                        if (now < deadline && !board.visiblePageReady()) return false;
+                    }
+                }
+                framePending = false;
                 root.getViewTreeObserver().removeOnPreDrawListener(this);
                 return true;
             }
         });
+        root.invalidate();
+    }
+
+    private void resumeDesktop() {
+        if (board.busy() || actions.selecting || !active || ui.sheet != null) return;
+        if (items.isEmpty() && !apps.isEmpty() && catalog.loaded) {
+            store.restore();
+            if (items.isEmpty()) Layout.reconcile(items, apps.keySet(), java.util.Collections.emptySet(), false);
+            reflow(false, true);
+        }
+        if (items.isEmpty()) return;
+        board.restoreViewport();
+        prepareFrame(false);
     }
 
     void offerUsage() {
@@ -275,7 +301,10 @@ public final class Home extends Activity {
         super.onResume();
         // Android can pause/resume a visible launcher just to redeliver HOME.
         // Widget surfaces only need recovery after the host actually stopped.
-        if (returningFromBackground && !board.busy()) board.refreshWidgets();
+        if (returningFromBackground) {
+            resumeDesktop();
+            if (!board.busy()) board.refreshWidgets();
+        }
         returningFromBackground = false;
         widgets.resumePending();
         if (active && !catalog.loading && (catalog.dirty || !catalog.loaded)) catalog.reload(false);
@@ -285,6 +314,7 @@ public final class Home extends Activity {
         super.onWindowFocusChanged(focused);
         if (board == null || isDestroyed()) return;
         if (focused && active && ui.sheet == null) {
+            resumeDesktop();
             if (!catalog.loading && (catalog.dirty || !catalog.loaded) && personalUnlocked()) catalog.reload(false);
         }
     }
@@ -322,11 +352,13 @@ public final class Home extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        catalog.resolver.cancel();
         boolean settingsRequested = wantsSettings(intent);
         if (!settingsRequested && active && !returningFromBackground
                 && ui.sheet == null && !actions.selecting) {
             // Keep the existing window, focus, page and any running swipe intact.
             if (wantsSettings(getIntent())) setIntent(intent); // cancel a pending settings route
+            resumeDesktop();
             if (Build.VERSION.SDK_INT < 34) overridePendingTransition(0, 0);
             return;
         }
@@ -350,6 +382,7 @@ public final class Home extends Activity {
         board.widgetEditor.dismiss();
         if (actions.selecting) actions.endSelection();
         if (page != 0 && !prefs.getBoolean("rememberPage", false)) board.jumpTo(0);
+        resumeDesktop();
     }
 
     static boolean wantsSettings(Intent intent) {

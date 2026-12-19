@@ -33,6 +33,8 @@ import static soul.home.Layout.seedDock;
 final class AppCatalog {
     private final Home home;
     final LauncherApps launcher;
+    final LaunchResolver resolver;
+    private final Map<String,String> redirects = new java.util.HashMap<>();
     final ExecutorService worker = Executors.newSingleThreadExecutor();
     final Set<String> changedPackages = new HashSet<>();
     private java.util.concurrent.Future<?> scan;
@@ -43,6 +45,7 @@ final class AppCatalog {
 
     void suspend() {
         epoch++;
+        resolver.cancel();
         if (scan != null) scan.cancel(true);
         scan = null;
         if (loading) {
@@ -61,6 +64,7 @@ final class AppCatalog {
     AppCatalog(Home home) {
         this.home = home;
         launcher = home.getSystemService(LauncherApps.class);
+        resolver = new LaunchResolver(home, launcher);
     }
 
     final LauncherApps.Callback changesCallback = new LauncherApps.Callback() {
@@ -124,6 +128,7 @@ final class AppCatalog {
     static final class Scan {
         final LinkedHashMap<String, AppEntry> found = new LinkedHashMap<>();
         final Set<String> removed = new HashSet<>();
+        final Map<String,String> targets = new java.util.HashMap<>();
         final Set<Long> paused = new HashSet<>();
     }
 
@@ -188,6 +193,7 @@ final class AppCatalog {
                 if (profile != null) {
                     result.found.putAll(profile.found);
                     result.removed.addAll(profile.removed);
+                    result.targets.putAll(profile.targets);
                     continue;
                 }
             } catch (RuntimeException inaccessible) {
@@ -219,6 +225,7 @@ final class AppCatalog {
         boolean hasExternalApp = false;
         for (LauncherActivityInfo activity : found) {
             if (Thread.currentThread().isInterrupted()) return null;
+            if (!LaunchResolver.real(activity.getComponentName())) continue;
             AppEntry e = new AppEntry(activity, serial);
             if (e.pkg.equals(home.getPackageName()) && !user.equals(me)) continue;
             if (!e.pkg.equals(home.getPackageName())) hasExternalApp = true;
@@ -245,12 +252,16 @@ final class AppCatalog {
                 List<LauncherActivityInfo> individual = launcher.getActivityList(pkg, user);
                 if (individual == null) return null;
                 for (LauncherActivityInfo a : individual) {
+                    if (!LaunchResolver.real(a.getComponentName()) || !user.equals(a.getUser())
+                            || !pkg.equals(a.getComponentName().getPackageName())) continue;
                     AppEntry e = new AppEntry(a, serial);
+                    if (user.equals(me)) LaunchResolver.target(home.pm, e.id, e.component, result.targets);
                     result.found.put(e.id, e);
                 }
             }
             if (!result.found.containsKey(id)) {
                 if (launcher.isActivityEnabled(c, user)) continue;
+                if (user.equals(me)) LaunchResolver.target(home.pm, id, c, result.targets);
                 result.removed.add(id);
             }
         }
@@ -327,6 +338,22 @@ final class AppCatalog {
             home.root.removeView(home.startup);
             home.startup = null;
         }
+        Set<String> previous = new HashSet<>();
+        for (Tile tile : home.items) previous.addAll(tile.apps);
+        Map<String,String> moves = LaunchIds.replacements(previous, result.found.keySet(), result.removed, result.targets);
+        boolean migrated = home.store.migrate(moves);
+        if (migrated) {
+            // A switch is not an uninstall followed by an install. Update the
+            // existing tile before reconcile sees the new launcher component.
+            result.removed.removeAll(moves.keySet());
+            redirects.replaceAll((id,current) -> moves.getOrDefault(current, current));
+            for (String id : moves.keySet()) {
+                redirects.put(id, moves.get(id));
+                home.apps.remove(id);
+                home.artwork.remove(id);
+            }
+        }
+        redirects.keySet().removeAll(result.found.keySet());
         Set<String> confirmed = removals.confirm(result.removed);
         result.removed.retainAll(confirmed);
         Set<String> affected = new HashSet<>();
@@ -346,7 +373,7 @@ final class AppCatalog {
         for (AppEntry e : result.found.values()) {
             AppEntry old = home.apps.get(e.id);
             if (old == null || !old.name.equals(e.name) || (old.info == null && e.info != null)) affected.add(e.id);
-            if (changed.contains(e.pkg)) {
+            if (changed.contains(e.pkg) || (old != null && !old.name.equals(e.name))) {
                 home.artwork.invalidate(e.id);
                 affected.add(e.id);
             }
@@ -373,8 +400,9 @@ final class AppCatalog {
             if (sortNow) home.store.edited();
             else home.store.save();
             home.render(false);
-        } else if (!affected.isEmpty()) home.board.refreshApps(affected);
-        if (!affected.isEmpty() || layoutChanged) home.store.saveLocalNames();
+        } else if (migrated) home.reflow(false, true);
+        else if (!affected.isEmpty()) home.board.refreshApps(affected);
+        if (migrated || !affected.isEmpty() || layoutChanged) home.store.saveLocalNames();
         if (removals.needsRetry()) {
             home.handler.removeCallbacks(refresh);
             home.handler.postDelayed(refresh, 1400);
@@ -387,32 +415,14 @@ final class AppCatalog {
     }
 
     void launch(String id) {
-        AppEntry e = home.apps.get(id);
+        AppEntry e = home.apps.get(redirects.getOrDefault(id,id));
         if (e == null) {
             home.tell(home.tr("التطبيق غير متاح", "App unavailable"));
             changed();
-            return;
-        }
-        if (e.pkg.equals(home.getPackageName())) {
+        } else if (e.pkg.equals(home.getPackageName())) {
             home.settings.settings();
-            return;
-        }
-        try {
-            if (e.user.equals(android.os.Process.myUserHandle())) {
-                Intent main = Intent.makeMainActivity(e.component);
-                main.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                home.startActivity(main);
-            } else launcher.startMainActivity(e.component, e.user, null, null);
-            home.ui.close();
-        } catch (RuntimeException ex) {
-            try {
-                launcher.startMainActivity(e.component, e.user, null, null);
-                home.ui.close();
-            }
-            catch (RuntimeException ignored) {
-                home.tell(home.tr("تعذّر فتح التطبيق", "Could not open app"));
-                changed();
-            }
+        } else {
+            resolver.launch(e, changedPackages.contains(e.pkg) || inFlight.contains(e.pkg));
         }
     }
 }

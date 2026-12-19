@@ -127,7 +127,7 @@ final class Artwork {
         if (known != null) {
             bind(view, known);
             if (!changed.contains(id) && (verified.contains(id) || entry.info == null)) return;
-        } else if (!id.equals(view.getTag())) {
+        } else if (!id.equals(view.getTag()) || view.getDrawable() == null) {
             view.setTag(id);
             view.setImageDrawable(pm.getDefaultActivityIcon());
         }
@@ -204,7 +204,7 @@ final class Artwork {
     }
 
     private static void bind(ImageView view, Icon icon) {
-        if (view.getTag() == icon) return;
+        if (view.getTag() == icon && view.getDrawable() != null) return;
         view.setImageBitmap(icon.pixels);
         view.setTag(icon);
     }
