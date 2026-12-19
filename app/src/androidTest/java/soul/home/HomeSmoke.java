@@ -68,7 +68,15 @@ public final class HomeSmoke extends Instrumentation {
             for(int y=top;y<top+home.grid.ch&&!painted;y+=4)
                 for(int x=left;x<left+home.grid.cw;x+=4)
                     if(Color.alpha(frame.getPixel(x,y))>16){painted=true;break;}
-            check(painted,"Transparent icon on page "+expected+" at "+t.x+","+t.y);
+            if (!painted) {
+                ImageView icon=findControl(v,ImageView.class);
+                throw new AssertionError("Transparent icon on page "+expected+" at "+t.x+","+t.y
+                        +" id="+t.apps+" expected "+left+","+top+" actual "+v.getX()+","+v.getY()
+                        +" size="+v.getWidth()+"x"+v.getHeight()+" tile alpha="+v.getAlpha()
+                        +" icon="+icon+" matrix="+icon.getImageMatrix()
+                        +" drawable="+icon.getDrawable()+" bounds="+icon.getDrawable().getBounds()
+                        +" visible="+icon.getDrawable().isVisible()+" page="+page+" strip="+board.strip);
+            }
             count++;
         }
         frame.recycle();
@@ -300,6 +308,8 @@ public final class HomeSmoke extends Instrumentation {
             Board b = home.board;
             FrameLayout page = b.layers.get(0);
             b.strip.scrollTo(b.getWidth()*home.pages,0);
+            page.scrollTo(0,b.getHeight());
+            page.getChildAt(0).offsetLeftAndRight(b.getWidth());
             check(b.offset()!=0,"Missing offset fixture");
             home.onNewIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
             checkPaintedPage(0);

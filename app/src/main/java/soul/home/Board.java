@@ -221,7 +221,21 @@ final class Board extends FrameLayout {
                     rebuild = true;
                     break;
                 }
-                if (view.getVisibility() != VISIBLE || view.getAlpha() == 0f) resetTile(view);
+                // A layout pass while another window is covering Home can
+                // leave a tile at the old margins even with the right parent.
+                int x = home.grid.left(tile), y = home.grid.top(tile);
+                LayoutParams lp = (LayoutParams) view.getLayoutParams();
+                if (lp.leftMargin != x || lp.topMargin != y || lp.width != home.grid.width(tile)
+                        || lp.height != home.grid.height(tile)) {
+                    rebuild = true;
+                    break;
+                }
+                if (!view.isLayoutRequested()) {
+                    if (view.getLeft() != x) view.offsetLeftAndRight(x - view.getLeft());
+                    if (view.getTop() != y) view.offsetTopAndBottom(y - view.getTop());
+                }
+                if (view.getVisibility() != VISIBLE || view.getAlpha() == 0f
+                        || view.getScaleX() == 0f || view.getScaleY() == 0f) resetTile(view);
                 if (!tile.widget() && missingImage(view)) refreshTile(tile);
             }
             if (!occupied) rebuild = true;
@@ -231,9 +245,9 @@ final class Board extends FrameLayout {
             home.reflow(false, false);
             page = layers.get(home.page);
         }
-        if (strip.getVisibility() != VISIBLE || strip.getAlpha() != 1f) resetTile(strip);
-        if (page.getVisibility() != VISIBLE || page.getAlpha() != 1f
-                || page.getTranslationX() != 0 || page.getTranslationY() != 0) resetTile(page);
+        restoreLayer(strip);
+        restoreLayer(page);
+        if (page.getScrollX() != 0 || page.getScrollY() != 0) page.scrollTo(0, 0);
         int expected = origin(home.page);
         if (strip.getScrollX() != expected || strip.getScrollY() != 0) strip.scrollTo(expected, 0);
         if (!page.isLayoutRequested() && (page.getLeft() != expected || page.getWidth() != getWidth()
@@ -241,6 +255,12 @@ final class Board extends FrameLayout {
             page.setLayoutParams(home.at(getWidth(), -1, expected, 0));
         }
         return rebuild || page.isLayoutRequested();
+    }
+
+    private void restoreLayer(View v) {
+        if (v.getVisibility() != VISIBLE || v.getAlpha() != 1f
+                || v.getTranslationX() != 0 || v.getTranslationY() != 0
+                || v.getScaleX() != 1f || v.getScaleY() != 1f) resetTile(v);
     }
 
     private boolean missingImage(View view) {

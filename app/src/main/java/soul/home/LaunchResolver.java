@@ -77,11 +77,11 @@ final class LaunchResolver {
                         || home.ui.sheet != source) return;
                 // A launch failure is itself evidence of a stale catalog, even
                 // when the package callback was lost during process death.
-                if (found == null || !found.id.equals(entry.id) || !entry.name.equals(found.name))
+                boolean opened = found != null && open(found,true);
+                if (!opened || !found.id.equals(entry.id) || !entry.name.equals(found.name))
                     home.catalog.changed(entry.pkg);
-                if (found != null && open(found,true)) home.ui.close();
+                if (opened) home.ui.close();
                 else {
-                    home.catalog.changed(entry.pkg);
                     home.tell(home.tr("التطبيق غير متاح حالياً. تأكد من تفعيله.", "App unavailable. Check that it is enabled."));
                 }
             });
@@ -113,7 +113,7 @@ final class LaunchResolver {
                 Map<String,AppEntry> enabled = new LinkedHashMap<>();
                 for (ResolveInfo r : home.pm.queryIntentActivities(query,0)) {
                     ActivityInfo a = r.activityInfo;
-                    if (a == null || !a.exported || !a.enabled || !previous.pkg.equals(a.packageName)) continue;
+                    if (a == null || !a.exported || !previous.pkg.equals(a.packageName)) continue;
                     ComponentName component = new ComponentName(a.packageName,a.name);
                     if (!real(component)) continue;
                     String id = serial + "|" + component.flattenToString();
