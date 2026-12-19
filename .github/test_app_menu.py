@@ -29,7 +29,7 @@ def tree(ready):
         else:
             if nodes and ready(nodes):
                 return nodes
-            last = [(n.get("package"), n.get("text")) for n in nodes[:12]]
+            last = [(n.get("package"), n.get("text"), n.get("content-desc")) for n in nodes[:38]]
         time.sleep(.25)
     raise AssertionError(("No fresh matching window", last))
 
@@ -81,6 +81,23 @@ def pixels(x, y):
     return b"".join(data[header+4*(w*row+x-40):header+4*(w*row+x+40)] for row in range(y-40, y+40))
 
 
+def check_component(wanted):
+    # Disabling an alias can close its window immediately. Inspect the actual
+    # launchable components, independently of any UI in the app or in Soul.
+    deadline = time.monotonic() + 12
+    while True:
+        found = adb("cmd", "package", "query-activities", "--components",
+                    "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+                    "-p", PROBE)
+        components = {line.strip() for line in found.splitlines() if line.strip().startswith(PROBE + "/")}
+        if components == {PROBE + "/soul.home." + wanted}:
+            print("SOUL_ALIAS_SYSTEM_OK", wanted, flush=True)
+            return
+        if time.monotonic() > deadline:
+            raise AssertionError(("Expected one enabled launcher alias", wanted, found))
+        time.sleep(.15)
+
+
 def check_single_home(wanted, stale):
     # Never press HOME again to make the assertion pass.
     adb("input", "keyevent", "HOME")
@@ -96,6 +113,7 @@ def launch_probe(place, label):
     return locate(label, nodes, PROBE)
 
 
+check_component("ProbeOriginal")
 initial = check_single_home("SoulMenuProbe", "SoulRenamedProbe")
 old_pixels = pixels(*initial)
 for cold, name, new_name, opened in (
@@ -105,12 +123,19 @@ for cold, name, new_name, opened in (
     if cold:
         adb("am", "force-stop", APP)
     adb("input", "tap", *button)
-    tree(lambda nodes: any(n.get("package") == PROBE and n.get("text") == "Switched" for n in nodes))
+    check_component("ProbeOriginal" if cold else "ProbeAlternate")
     new = check_single_home(new_name, name)
     assert new == initial, (new, initial)
-    changed = sum(abs(a-b) > 22 for a, b in zip(old_pixels, pixels(*new)))
-    assert changed > 100, ("Same artwork after icon switch", changed)
-    old_pixels = pixels(*new)
+    deadline = time.monotonic() + 4
+    while True:
+        current = pixels(*new)
+        changed = sum(abs(a-b) > 22 for a, b in zip(old_pixels, current))
+        if changed > 100:
+            break
+        if time.monotonic() >= deadline:
+            raise AssertionError(("Same artwork after icon switch", changed))
+        time.sleep(.12)
+    old_pixels = current
     print("SOUL_ALIAS_OK", "cold" if cold else "warm", name, "->", new_name,
           "unchanged cell", new, "changed color samples", changed, flush=True)
 launch_probe(initial, "Opened original")
