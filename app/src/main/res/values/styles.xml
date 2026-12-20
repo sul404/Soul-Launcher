@@ -1,0 +1,16 @@
+<resources>
+ <style name="SoulHome" parent="android:style/Theme.Material.NoActionBar">
+  <item name="android:windowBackground">@android:color/transparent</item>
+  <item name="android:windowShowWallpaper">true</item>
+  <item name="android:windowAnimationStyle">@style/HomeWindow</item>
+  <item name="android:windowDisablePreview">true</item>
+ </style>
+ <style name="HomeWindow">
+  <item name="android:windowEnterAnimation">@null</item>
+  <item name="android:windowExitAnimation">@null</item>
+  <item name="android:activityOpenEnterAnimation">@null</item>
+  <item name="android:activityOpenExitAnimation">@null</item>
+  <item name="android:taskToFrontEnterAnimation">@null</item>
+  <item name="android:taskToFrontExitAnimation">@null</item>
+ </style>
+</resources>
